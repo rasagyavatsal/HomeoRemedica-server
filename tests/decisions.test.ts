@@ -26,10 +26,10 @@ describe('decision opposites', () => {
     ])
 
     expect(opposite).toEqual([true, false, true])
-    expect(fetch.calls[0]?.url).toBe('https://openrouter.ai/api/alpha/decisions')
+    expect(fetch.calls[0]?.url).toBe('https://openrouter.ai/api/v1/decisions')
     expect(fetch.calls[0]?.headers.Authorization).toBe('Bearer key')
     expect(fetch.calls[0]?.body).toMatchObject({
-      model: 'liquid/d1.2-ultra',
+      model: 'liquid/d1.3-ultra',
       questions: {
         q0: {
           type: 'noul',
@@ -52,7 +52,7 @@ describe('decision opposites', () => {
     expect(opposite.slice(-3)).toEqual([false, false, true])
   })
 
-  it('asks d1.2-ultra again, a little later each time, while it is busy', async () => {
+  it('asks d1.3-ultra again, a little later each time, while it is busy', async () => {
     const waits: number[] = []
     const sleep = async (ms: number) => void waits.push(ms)
     const fetch = fakeFetch(new Response('busy', { status: 429 }), new Response('', { status: 503 }), answers(0.9))
@@ -60,7 +60,7 @@ describe('decision opposites', () => {
     const opposite = await new DecisionOpposites({ apiKey: 'key', fetch, sleep }).opposites([{ symptom: 'Thirstless', rubric: 'Stomach: thirst' }])
 
     expect(opposite).toEqual([true])
-    expect(fetch.calls.map((call) => (call.body as { model: string }).model)).toEqual(Array(3).fill('liquid/d1.2-ultra'))
+    expect(fetch.calls.map((call) => (call.body as { model: string }).model)).toEqual(Array(3).fill('liquid/d1.3-ultra'))
     expect(waits).toEqual([1_000, 2_000])
   })
 
@@ -103,9 +103,9 @@ describe('decision case classifier', () => {
     const kind = await new DecisionCaseClassifier({ apiKey: 'key', fetch }).classify(['What is a remedy?\nTell me.', 'What is 17 times 23?'])
 
     expect(kind).toBe('off-topic')
-    expect(fetch.calls[0]?.url).toBe('https://openrouter.ai/api/alpha/decisions')
+    expect(fetch.calls[0]?.url).toBe('https://openrouter.ai/api/v1/decisions')
     expect(fetch.calls[0]?.body).toMatchObject({
-      model: 'liquid/d1.2-ultra',
+      model: 'liquid/d1.3-ultra',
       state:
         'The questions a user put to a homoeopathic reference. Earlier questions, oldest first: ["What is a remedy?\\nTell me."]. ' +
         'Latest question: "What is 17 times 23?"',

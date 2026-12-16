@@ -7,14 +7,13 @@ import { type Fetch, INITIAL_BACKOFF_MS, MAX_ATTEMPTS, RETRYABLE_STATUS_CODES, d
 import type { CaseClassifier } from './repertory.ts'
 
 /**
- * Liquid's d1.2-ultra removed fewer rubrics than Baseten's bison-1 on 19 cured cases, more of them
- * rightly, at under a third of the cost. Liquid's d1.2 missed opposites that it found, and took a
- * question for a case, at the same speed.
+ * Liquid's d1.3-ultra replaces the retired d1.2-ultra, which removed fewer rubrics than Baseten's
+ * bison-1 on 19 cured cases, more of them rightly, at under a third of the cost.
  */
-export const DECISION_MODEL = 'liquid/d1.2-ultra'
+export const DECISION_MODEL = 'liquid/d1.3-ultra'
 /** A rubric is the opposite of its symptom from this probability. */
 export const OPPOSITE_CUTOFF = 0.7
-/** d1.2-ultra answers at most 128 questions a request. */
+/** d1.3-ultra answers at most 128 questions a request. */
 export const MAX_DECISION_QUESTIONS = 100
 export const DECISION_TIMEOUT_MS = 15_000
 /** Each attempt to sort a question, as long as a rewrite may take: the books are not searched until it answers. */
@@ -68,8 +67,7 @@ class Decisions {
         'an OpenRouter API key is required; set OPENROUTER_API_KEY in the environment or .env',
       )
     }
-    // The Decisions API is served beside /api/v1, under /api/alpha.
-    this.#url = `${baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '')}/alpha/decisions`
+    this.#url = `${baseUrl.replace(/\/+$/, '')}/decisions`
     this.#headers = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }
     this.#fetch = fetchImpl
     this.#timeoutMs = timeoutMs
