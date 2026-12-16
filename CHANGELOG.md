@@ -7,6 +7,13 @@
 * **corpus:** rename the source dataset to `dataset/corpus.json` and consolidate each release into
   one `corpus.sqlite` database with book-filtered retrieval.
 
+## [12.0.2](https://github.com/rasagyavatsal/homeoremedica-server/compare/v12.0.1...v12.0.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* track ~liquid/d1-ultra-latest for decision model ([a4d2764](https://github.com/rasagyavatsal/homeoremedica-server/commit/a4d2764db4fcc7c398ffdc0c10e6a6912e252e8d))
+
 ## [12.0.1](https://github.com/rasagyavatsal/homeoremedica-server/compare/v12.0.0...v12.0.1) (2026-12-16)
 
 
