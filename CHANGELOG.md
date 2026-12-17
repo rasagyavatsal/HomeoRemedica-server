@@ -7,6 +7,13 @@
 * **corpus:** rename the source dataset to `dataset/corpus.json` and consolidate each release into
   one `corpus.sqlite` database with book-filtered retrieval.
 
+## [12.1.0](https://github.com/rasagyavatsal/homeoremedica-server/compare/v12.0.2...v12.1.0) (2026-12-17)
+
+
+### Features
+
+* allow anonymous guest sessions to save chats, ratings, and merge on sign-in ([5c4d737](https://github.com/rasagyavatsal/homeoremedica-server/commit/5c4d73778751c93aadc0007968d8fc4d93bf9f26))
+
 ## [12.0.2](https://github.com/rasagyavatsal/homeoremedica-server/compare/v12.0.1...v12.0.2) (2026-12-16)
 
 
