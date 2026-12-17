@@ -89,6 +89,13 @@ export class MemoryChatStore implements ChatStore {
     this.#chats(userId)
     this.users.delete(userId)
   }
+
+  async moveAll(fromUserId: string, toUserId: string) {
+    const target = this.#chats(toUserId)
+    for (const [id, chat] of this.#chats(fromUserId)) {
+      if (!target.has(id)) target.set(id, chat)
+    }
+  }
 }
 
 /** Ratings kept in memory, keyed by `userId/feedbackId`. */
@@ -111,9 +118,19 @@ export class MemoryFeedbackStore implements FeedbackStore {
     }
     return ratings
   }
+
+  async moveAll(fromUserId: string, toUserId: string) {
+    if (this.failure) throw this.failure
+    const prefix = `${fromUserId}/`
+    for (const [key, feedback] of [...this.saved]) {
+      if (!key.startsWith(prefix)) continue
+      const targetKey = `${toUserId}/${key.slice(prefix.length)}`
+      if (!this.saved.has(targetKey)) this.saved.set(targetKey, feedback)
+    }
+  }
 }
 
-/** Accounts whose ID tokens are `token-<userId>`, or `token-<userId>-unverified` before email verification. */
+/** Accounts whose ID tokens are `token-<userId>`, `token-<userId>-unverified`, or `token-<userId>-anon`. */
 export function fakeAccounts(
   chats = new MemoryChatStore(),
   feedback = new MemoryFeedbackStore(),
@@ -125,8 +142,10 @@ export function fakeAccounts(
     feedback,
     deleted,
     async user(idToken) {
-      const match = idToken.match(/^token-(.+?)(-unverified)?$/)
-      return match ? { id: match[1]!, verified: !match[2] } : undefined
+      const match = idToken.match(/^token-(.+?)(?:-(unverified|anon))?$/)
+      if (!match) return undefined
+      const kind = match[2]
+      return { id: match[1]!, verified: !kind, anonymous: kind === 'anon' }
     },
     async deleteUser(userId) {
       deleted.push(userId)

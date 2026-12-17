@@ -317,6 +317,14 @@ export interface ChatRatings {
   ratings: Record<number, AnswerRatings>
 }
 
+/** `POST /api/account/merge`: move an anonymous guest session's chats and ratings into the signed-in account. */
+export const MergeAccountRequestSchema = z.strictObject(
+  { fromToken: z.string().min(1) },
+  { error: (issue) => (issue.code === 'unrecognized_keys' ? 'unexpected request field' : undefined) },
+)
+
+export type MergeAccountRequest = z.output<typeof MergeAccountRequestSchema>
+
 /** The parts of feedback that `answerRatings` reads. */
 export type SavedRatings = Pick<Feedback, 'rating' | 'sources' | 'reasons' | 'comment'>
 

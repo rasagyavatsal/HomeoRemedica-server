@@ -26,6 +26,7 @@ import {
   type CompactResponse,
   answerRatings,
   FeedbackSchema,
+  MergeAccountRequestSchema,
   SavedChatSchema,
   type WebChatResponse,
 } from './contracts.ts'
@@ -56,7 +57,7 @@ export interface AppDependencies {
 }
 
 interface SignedIn {
-  Variables: { accounts: Accounts; userId: string; verified: boolean }
+  Variables: { accounts: Accounts; userId: string; verified: boolean; anonymous: boolean }
 }
 
 const FAILURE_STATUS: Record<FailureKind, ContentfulStatusCode> = {
@@ -72,6 +73,8 @@ const CHAT_ID = /^[A-Za-z0-9_-]{1,64}$/
 const MAX_SAVED_CHAT_BYTES = 8_000_000
 // A question, the longest answer and the ids of its sources.
 const MAX_FEEDBACK_BYTES = 64_000
+// A Firebase ID token is ~1 KB; this leaves plenty of headroom.
+const MAX_MERGE_BYTES = 16_384
 
 /** Build the chat service once; a failed build is retried on the next request. */
 export function productionDependencies({
@@ -152,6 +155,7 @@ export function createApp(
     c.set('accounts', accounts)
     c.set('userId', user.id)
     c.set('verified', user.verified)
+    c.set('anonymous', user.anonymous)
     await next()
   })
 
@@ -180,9 +184,11 @@ export function createApp(
     chatId,
     bodyLimit({ maxSize: MAX_SAVED_CHAT_BYTES, onError: (c) => c.json({ detail: 'This chat is too long to save.' }, 413) }),
     async (c) => {
-      // Only a verified email can save, so made-up addresses cannot multiply the save limit.
-      if (!c.var.verified) return c.json({ detail: 'Verify your email address to save chats to your account.' }, 403)
-      const retryAfter = saveRateLimiter?.wait(c.var.userId)
+      // Only a verified email or an anonymous guest session can save; unverified email sign-ups must verify first.
+      if (!c.var.verified && !c.var.anonymous) return c.json({ detail: 'Verify your email address to save chats to your account.' }, 403)
+      // Anonymous sessions share a limit by client address so minting new guest UIDs cannot multiply the limit.
+      const limitKey = c.var.anonymous ? `anon:${clientKey(clientAddress(c))}` : c.var.userId
+      const retryAfter = saveRateLimiter?.wait(limitKey)
       if (retryAfter !== undefined) {
         c.header('Retry-After', String(retryAfter))
         return c.json({ detail: 'Too many messages saved in a short time. Please try again later.' }, 429)
@@ -194,7 +200,7 @@ export function createApp(
       const id = c.req.param('id')
       const written = await c.var.accounts.chats.put(c.var.userId, id, chat)
       // A save resends the whole chat, so count only the messages the store had to write.
-      saveRateLimiter?.add(c.var.userId, written)
+      saveRateLimiter?.add(limitKey, written)
       return c.json({ id, title: chat.title, updatedAt: chat.updatedAt } satisfies ChatSummary)
     },
   )
@@ -218,9 +224,10 @@ export function createApp(
     async (c) => {
       const id = c.req.param('id')
       if (!CHAT_ID.test(id)) return c.json({ detail: 'Not Found' }, 404)
-      // As with saving, only a verified email counts, so made-up addresses cannot flood the ratings.
-      if (!c.var.verified) return c.json({ detail: 'Verify your email address to rate answers.' }, 403)
-      const retryAfter = feedbackRateLimiter?.take(c.var.userId)
+      // As with saving, verified emails and anonymous guest sessions can rate; unverified email sign-ups must verify first.
+      if (!c.var.verified && !c.var.anonymous) return c.json({ detail: 'Verify your email address to rate answers.' }, 403)
+      const limitKey = c.var.anonymous ? `anon:${clientKey(clientAddress(c))}` : c.var.userId
+      const retryAfter = feedbackRateLimiter?.take(limitKey)
       if (retryAfter !== undefined) {
         c.header('Retry-After', String(retryAfter))
         return c.json({ detail: 'Too many ratings in a short time. Please try again later.' }, 429)
@@ -228,6 +235,28 @@ export function createApp(
       const feedback = await readBody(c, FeedbackSchema)
       if (feedback instanceof Response) return feedback
       await c.var.accounts.feedback.put(c.var.userId, id, feedback)
+      return c.body(null, 204)
+    },
+  )
+
+  // Move an anonymous guest session's chats and ratings into a verified account, then remove the guest session.
+  app.post(
+    '/api/account/merge',
+    signedIn,
+    bodyLimit({ maxSize: MAX_MERGE_BYTES, onError: (c) => c.json({ detail: 'Request is too large.' }, 413) }),
+    async (c) => {
+      if (!c.var.verified || c.var.anonymous) {
+        return c.json({ detail: 'Verify your email address to merge chats into your account.' }, 403)
+      }
+      const body = await readBody(c, MergeAccountRequestSchema)
+      if (body instanceof Response) return body
+      const from = await c.var.accounts.user(body.fromToken)
+      if (!from || !from.anonymous) return c.json({ detail: 'Only an anonymous session can be merged.' }, 400)
+      if (from.id === c.var.userId) return c.body(null, 204)
+      await c.var.accounts.chats.moveAll(from.id, c.var.userId)
+      await c.var.accounts.feedback.moveAll(from.id, c.var.userId)
+      await c.var.accounts.chats.deleteAll(from.id)
+      await c.var.accounts.deleteUser(from.id)
       return c.body(null, 204)
     },
   )

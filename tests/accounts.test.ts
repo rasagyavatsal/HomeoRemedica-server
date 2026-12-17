@@ -333,3 +333,57 @@ describe('account deletion', () => {
     expect(accounts.deleted).toEqual([])
   })
 })
+
+describe('anonymous guest sessions', () => {
+  it('saves chats and ratings for an anonymous session', async () => {
+    const { request } = setup()
+
+    expect((await request('PUT', '/api/chats/chat-1', { user: 'guest1-anon', body: chat('Guest question', 1_000) })).status).toBe(200)
+    expect((await request('PUT', '/api/feedback/chat-1-1', { user: 'guest1-anon', body: feedback() })).status).toBe(204)
+
+    expect(await read(await request('GET', '/api/chats', { user: 'guest1-anon' }))).toEqual({
+      chats: [{ id: 'chat-1', title: 'Guest question', updatedAt: 1_000 }],
+    })
+    expect((await read(await request('GET', '/api/chats/chat-1/feedback', { user: 'guest1-anon' }))).ratings[1]?.answer).toBe('up')
+  })
+
+  it('shares rate limits across anonymous sessions from the same client', async () => {
+    const { request } = setup(null, new RateLimiter([{ limit: 1, windowMs: 60_000 }]))
+
+    expect((await request('PUT', '/api/feedback/chat-1-1', { user: 'guest1-anon', body: feedback() })).status).toBe(204)
+    expect((await request('PUT', '/api/feedback/chat-1-1', { user: 'guest2-anon', body: feedback() })).status).toBe(429)
+  })
+
+  it('merges an anonymous session’s chats and ratings into a verified account and removes the guest', async () => {
+    const { request, accounts } = setup()
+    await request('PUT', '/api/chats/guest-chat', { user: 'guest1-anon', body: chat('Guest question', 2_000) })
+    await request('PUT', '/api/chats/shared-chat', { user: 'guest1-anon', body: chat('Guest copy', 1_000) })
+    await request('PUT', '/api/feedback/guest-chat-1', { user: 'guest1-anon', body: feedback({ comment: 'Helpful' }) })
+    await request('PUT', '/api/chats/shared-chat', { user: 'alice', body: chat('Alice copy', 3_000) })
+
+    const merged = await request('POST', '/api/account/merge', {
+      user: 'alice',
+      body: { fromToken: 'token-guest1-anon' },
+    })
+
+    expect(merged.status).toBe(204)
+    expect(await read(await request('GET', '/api/chats', { user: 'alice' }))).toEqual({
+      chats: [
+        { id: 'shared-chat', title: 'Alice copy', updatedAt: 3_000 },
+        { id: 'guest-chat', title: 'Guest question', updatedAt: 2_000 },
+      ],
+    })
+    expect((await read(await request('GET', '/api/chats/guest-chat/feedback', { user: 'alice' }))).ratings[1]?.comment).toBe('Helpful')
+    expect(accounts.chats.users.has('guest1')).toBe(false)
+    expect(accounts.deleted).toEqual(['guest1'])
+  })
+
+  it('rejects invalid merge requests', async () => {
+    const { request } = setup()
+
+    expect((await request('POST', '/api/account/merge', { user: 'alice-unverified', body: { fromToken: 'token-guest1-anon' } })).status).toBe(403)
+    expect((await request('POST', '/api/account/merge', { user: 'guest2-anon', body: { fromToken: 'token-guest1-anon' } })).status).toBe(403)
+    expect((await request('POST', '/api/account/merge', { user: 'alice', body: { fromToken: 'token-bob' } })).status).toBe(400)
+    expect((await request('POST', '/api/account/merge', { user: 'alice', body: { fromToken: 'bad-token' } })).status).toBe(400)
+  })
+})

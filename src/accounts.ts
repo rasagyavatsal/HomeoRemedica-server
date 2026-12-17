@@ -17,6 +17,8 @@ export interface ChatStore {
   put(userId: string, chatId: string, chat: SavedChat): Promise<number>
   delete(userId: string, chatId: string): Promise<void>
   deleteAll(userId: string): Promise<void>
+  /** Copy every chat from `fromUserId` into `toUserId`, keeping any chat `toUserId` already has under the same id. */
+  moveAll(fromUserId: string, toUserId: string): Promise<void>
 }
 
 /** Feedback for message `messageId` of chat `chatId` is saved as `${chatId}-${messageId}`. */
@@ -25,12 +27,16 @@ export interface FeedbackStore {
   put(userId: string, feedbackId: string, feedback: Feedback): Promise<void>
   /** The ratings the user saved for a chat's answers, by message id. */
   list(userId: string, chatId: string): Promise<Map<number, SavedRatings>>
+  /** Copy every rating from `fromUserId` into `toUserId`, keeping any rating `toUserId` already has under the same id. */
+  moveAll(fromUserId: string, toUserId: string): Promise<void>
 }
 
 export interface User {
   id: string
   /** Whether the user has shown they own their email address; Google sign-ins always have. */
   verified: boolean
+  /** Whether this is a Firebase anonymous guest session, not yet linked to an email or Google account. */
+  anonymous: boolean
 }
 
 export interface Accounts {
@@ -55,7 +61,11 @@ export function firebaseAccounts(config: AuthConfig): Accounts {
     async user(idToken) {
       try {
         const token = await auth.verifyIdToken(idToken)
-        return { id: token.uid, verified: token.email_verified === true }
+        return {
+          id: token.uid,
+          verified: token.email_verified === true,
+          anonymous: token.firebase?.sign_in_provider === 'anonymous',
+        }
       } catch (error) {
         // A bad or expired token means "sign in again"; anything else is a server problem.
         if (isAuthError(error)) return undefined
@@ -141,6 +151,22 @@ export class FirestoreChatStore implements ChatStore {
   async deleteAll(userId: string): Promise<void> {
     await this.#db.recursiveDelete(this.#db.collection('users').doc(userId))
   }
+
+  async moveAll(fromUserId: string, toUserId: string): Promise<void> {
+    const snapshot = await this.#chats(fromUserId).get()
+    for (const doc of snapshot.docs) {
+      const target = this.#chats(toUserId).doc(doc.id)
+      if ((await target.get()).exists) continue
+      const messages = await doc.ref.collection('messages').orderBy(FieldPath.documentId()).get()
+      await this.put(toUserId, doc.id, {
+        title: doc.get('title'),
+        updatedAt: doc.get('updatedAt'),
+        messages: messages.docs.map((msg) => msg.data() as SavedMessage),
+        history: doc.get('history'),
+        summary: doc.get('summary'),
+      })
+    }
+  }
 }
 
 /**
@@ -186,5 +212,14 @@ export class FirestoreFeedbackStore implements FeedbackStore {
       })
     }
     return ratings
+  }
+
+  async moveAll(fromUserId: string, toUserId: string): Promise<void> {
+    const snapshot = await this.#feedback(fromUserId).get()
+    for (const doc of snapshot.docs) {
+      const target = this.#feedback(toUserId).doc(doc.id)
+      if ((await target.get()).exists) continue
+      await target.set(doc.data())
+    }
   }
 }
