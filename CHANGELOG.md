@@ -7,6 +7,30 @@
 * **corpus:** rename the source dataset to `dataset/corpus.json` and consolidate each release into
   one `corpus.sqlite` database with book-filtered retrieval.
 
+## [13.0.0](https://github.com/rasagyavatsal/homeoremedica-server/compare/v12.1.0...v13.0.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* replace Qdrant RAG pipeline with HomoeoLM-1 API
+
+### Features
+
+* add HomoeoLM-1 books, LLM client, and executive engine ([7a9432e](https://github.com/rasagyavatsal/homeoremedica-server/commit/7a9432e860c35e16a0e72f3612b2144722ca4d44))
+* match HomoeoLM-1 CLI warmup, session state, usage, retries, and env parity ([857df7b](https://github.com/rasagyavatsal/homeoremedica-server/commit/857df7b645aaeba0f89c87937f3052a98bccf4c3))
+* replace Qdrant RAG pipeline with HomoeoLM-1 API ([467ed45](https://github.com/rasagyavatsal/homeoremedica-server/commit/467ed45dd467974f9e44a02206c10472280fe484))
+
+
+### Bug Fixes
+
+* cap MEM batch size, reject empty answers, and skip caching blanks ([8f5f482](https://github.com/rasagyavatsal/homeoremedica-server/commit/8f5f4823817cae82c66c266dbece04f61ae3248c))
+* delete chat feedback, reject blank titles, and return updatedAt ([24d7e0d](https://github.com/rasagyavatsal/homeoremedica-server/commit/24d7e0ddfb9d7a8a3d620834762d6646102c8a6a))
+* harden HomoeoLM JSON parsing, compaction, and book matching ([9da0456](https://github.com/rasagyavatsal/homeoremedica-server/commit/9da0456f81adccf0d7c54948bcbe522a5aa47721))
+* keep truncated answers within limits and preserve streamed synthesis ([067b0ee](https://github.com/rasagyavatsal/homeoremedica-server/commit/067b0eec2a69e8ee8a472dcf9c570377f0941856))
+* omit round banners and dash clutter in synthesis prompt ([6d4c488](https://github.com/rasagyavatsal/homeoremedica-server/commit/6d4c488dbb1be407ffa75aca03ff4656634fcbcb))
+* persist stopped status, check revocation, update saved messages, and harden history/remedies ([4f3fd63](https://github.com/rasagyavatsal/homeoremedica-server/commit/4f3fd63eac3b6049e3cdc4f71998d98e79ca5fcb))
+* stop retrying 4xx errors, honor aborts, and scan JSON spans ([442d9aa](https://github.com/rasagyavatsal/homeoremedica-server/commit/442d9aa0856049a74b3c87a23b41c6fdb3cb5448))
+
 ## [12.1.0](https://github.com/rasagyavatsal/homeoremedica-server/compare/v12.0.2...v12.1.0) (2026-12-17)
 
 
