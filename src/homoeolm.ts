@@ -201,6 +201,18 @@ function formatHistoryBlock(history: readonly HistoryRound[]): string {
   return lines.join('\n').trim()
 }
 
+function formatEvidenceBlock(history: readonly HistoryRound[]): string {
+  const lines: string[] = []
+  for (const entry of history) {
+    for (const qa of entry.mem_responses) {
+      const ans = isIdk(qa.answer) ? "I DON'T KNOW" : qa.answer
+      lines.push(`- Q: ${qa.question}`)
+      lines.push(`  A: ${ans}`)
+    }
+  }
+  return lines.join('\n').trim()
+}
+
 function formatKnownFacts(facts: readonly KnownFact[]): string {
   if (!facts.length) return 'None yet.'
   return facts
@@ -526,10 +538,10 @@ function buildFinalSynthesisCore(
   activeRemedies: readonly string[],
   history: readonly HistoryRound[],
 ): string {
-  const histStr = formatHistoryBlock(history)
+  const evidenceStr = formatEvidenceBlock(history)
   const factsStr = formatKnownFacts(state.knownFacts)
   return `You are HomoeoLM-1, a historical homoeopathic materia medica and repertory reference assistant used by qualified homoeopathic practitioners.
-Your knowledge comes ONLY from the Memory Model (MEM) evidence retrieved below across these five classical books:
+Your knowledge comes ONLY from the retrieved passages below across these five classical books:
 ${BOOK_TITLES.join(', ')}.
 
 Query type: ${queryType}
@@ -540,17 +552,17 @@ Leading remedies examined: ${JSON.stringify(activeRemedies)}
 Established Facts:
 ${factsStr}
 
-All Memory Model Q&A retrievals:
-${histStr}
+Retrieved Reference Notes:
+${evidenceStr}
 
 Instructions for synthesis:
-1. Ground every statement ONLY in the retrieved MEM evidence above. If MEM returned "I don't know" or the question asks for something absent from the 19th-century books (e.g., modern laboratory cutoffs, imaging, or dosing), explicitly state that the historical books do not record it—never fabricate book claims.
+1. Ground every statement ONLY in the retrieved notes above. If a note says "I don't know" or the question asks for something absent from the 19th-century books (e.g., modern laboratory cutoffs, imaging, or dosing), explicitly state that the historical books do not record it; never fabricate book claims.
 2. Actively cite MULTIPLE books by name (e.g., Allen's Keynotes, Boericke's Materia Medica, Boger's Synoptic Key, Boenninghausen's Therapeutic Pocket Book, Kent's Repertory) wherever evidence exists.
-3. Synthesize how the books relate wherever multiple books offer evidence—noting where keynotes, modalities, and repertory grades converge, reinforce, or differ—without forcing a separate titled section for it.
+3. Synthesize how the books relate wherever multiple books offer evidence, noting where keynotes, modalities, and repertory grades converge, reinforce, or differ, without forcing a separate titled section for it.
 4. Historical reference only: do NOT diagnose, prescribe, recommend potencies/doses, or tell the practitioner to seek emergency care. Present the differential neutrally so the practitioner can compare.
 5. When the query is underspecified (a single symptom, a couple of symptoms, or an incomplete case history), ask 2 to 4 concise, clinically discriminating follow-up questions (e.g., thermal state, time/weather/position modalities, thirst, mental state, concomitants) that would separate the leading differential remedies. Skip follow-up questions when the query is out of scope or already well specified unless genuinely useful modalities remain unconfirmed.
-6. Match the format, headings (if any), and length to the question—do NOT use a fixed template. For example, a simple lookup or abstention can be a brief paragraph, a remedy comparison might use side-by-side notes or a table, a case analysis might group by remedies or key themes, and follow-ups can be plain sentences or a short list when warranted.
-7. Clean practitioner prose: NEVER mention internal retrieval mechanics such as "Round 1", "Stage 2", "MEM", or "Memory Model" in your final answer — write naturally as a classical homoeopathic reference citing the books directly.`
+6. Match the format, headings (if any), and length to the question; do NOT use a fixed template. For example, a simple lookup or abstention can be a brief paragraph, a remedy comparison can use short side-by-side notes or a compact table, a case analysis can group by remedies or key themes, and follow-ups can be plain sentences or a short numbered list when warranted.
+7. Clean, readable practitioner prose: NEVER emit horizontal rules (\`---\`, \`***\`, \`___\`) or chains of dashes as separators, avoid unnecessary em-dash clutter (prefer commas, semicolons, colons, or short sentences), and NEVER mention internal retrieval terms such as "Round 1", "Stage 2", "MEM", "Memory Model", or "retrieved notes". Write naturally as a classical homoeopathic reference citing the books directly.`
 }
 
 export function buildFinalSynthesisPrompt(

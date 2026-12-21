@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { BOOKS, detectBooksCited, extractRemediesFromText } from '../src/books.ts'
 import {
   MemoExecutiveEngine,
+  buildFinalSynthesisMarkdownPrompt,
   buildOpenRouterExtraBody,
   buildStage1GroundingPrompt,
   classifyQuery,
@@ -446,5 +447,33 @@ describe('MemoExecutiveEngine', () => {
     expect(prompt).toContain('<summary>KEEP_SUMMARY</summary>')
     expect(prompt).toContain('LATEST_Q')
     expect(prompt).not.toContain('AAAA')
+  })
+
+  it('omits round banners and instructs clean prose in final synthesis prompts', () => {
+    const prompt = buildFinalSynthesisMarkdownPrompt(
+      'Headache worse from motion',
+      'single_symptom',
+      createSessionState(),
+      ['Bryonia'],
+      [
+        {
+          round: 0,
+          phase: 'grounding',
+          sub_questions_raw: [{ question: 'Headache worse from motion?' }],
+          mem_responses: [{ question: 'Headache worse from motion?', answer: 'Bryonia is aggravated by motion.' }],
+        },
+        {
+          round: 1,
+          phase: 'refinement',
+          sub_questions_raw: [{ question: 'Thirst of Bryonia?' }],
+          mem_responses: [{ question: 'Thirst of Bryonia?', answer: 'Great thirst.' }],
+        },
+      ],
+    )
+    expect(prompt).not.toContain('--- Round 0')
+    expect(prompt).not.toContain('--- Round 1')
+    expect(prompt).toContain('Q: Headache worse from motion?')
+    expect(prompt).toContain('A: Bryonia is aggravated by motion.')
+    expect(prompt).toContain('NEVER emit horizontal rules')
   })
 })
