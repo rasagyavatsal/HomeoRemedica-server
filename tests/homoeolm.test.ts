@@ -235,7 +235,7 @@ describe('MemoExecutiveEngine', () => {
     expect(mem.calls).toHaveLength(2) // duplicate grounding question served from cache
     expect(progress).toEqual([
       'Grounding query…',
-      'Querying memory model…',
+      'Consulting classical books…',
       'Refining differential & books…',
       'Cross-checking books…',
       'Synthesizing answer…',
@@ -323,7 +323,7 @@ describe('MemoExecutiveEngine', () => {
 
     expect(progress).toEqual([
       'Grounding query…',
-      'Querying memory model…',
+      'Consulting classical books…',
       'Narrowing differential…',
       'Narrowing differential (round 2)…',
       'Cross-checking books…',
@@ -472,6 +472,9 @@ describe('MemoExecutiveEngine', () => {
     )
     expect(prompt).not.toContain('--- Round 0')
     expect(prompt).not.toContain('--- Round 1')
+    expect(prompt).not.toContain('Retrieved Reference Notes')
+    expect(prompt).toContain('Classical Book Findings:')
+    expect(prompt).toContain('blank line after every heading')
     expect(prompt).toContain('Q: Headache worse from motion?')
     expect(prompt).toContain('A: Bryonia is aggravated by motion.')
     expect(prompt).toContain('NEVER emit horizontal rules')
