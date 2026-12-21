@@ -7,6 +7,13 @@
 * **corpus:** rename the source dataset to `dataset/corpus.json` and consolidate each release into
   one `corpus.sqlite` database with book-filtered retrieval.
 
+## [13.0.1](https://github.com/rasagyavatsal/homeoremedica-server/compare/v13.0.0...v13.0.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* raise Memory Model health warmup timeout to 240s ([ed257b6](https://github.com/rasagyavatsal/homeoremedica-server/commit/ed257b6cf53b9e697706be5936b5e35476ab0de4))
+
 ## [13.0.0](https://github.com/rasagyavatsal/homeoremedica-server/compare/v12.1.0...v13.0.0) (2026-12-21)
 
 
