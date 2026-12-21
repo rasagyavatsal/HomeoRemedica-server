@@ -9,7 +9,7 @@ export const DEFAULT_OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
 export const DEFAULT_CHAT_TIMEOUT_MS = 120_000
 export const DEFAULT_STREAM_TIMEOUT_MS = 240_000
 export const DEFAULT_IDLE_TIMEOUT_MS = 60_000
-export const DEFAULT_HEALTH_TIMEOUT_MS = 180_000
+export const DEFAULT_HEALTH_TIMEOUT_MS = 240_000
 export const DEFAULT_MAX_ATTEMPTS = 6
 export const DEFAULT_MAX_CONCURRENT = 16
 

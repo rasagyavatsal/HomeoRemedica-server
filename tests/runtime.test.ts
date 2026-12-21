@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { ConfigurationError, ProviderError, ProviderTimeoutError, TokenExhaustionError } from '../src/errors.ts'
-import { DEFAULT_OPENROUTER_BASE_URL, OpenAIChatClient } from '../src/llm.ts'
+import { DEFAULT_HEALTH_TIMEOUT_MS, DEFAULT_OPENROUTER_BASE_URL, OpenAIChatClient } from '../src/llm.ts'
 import type { Fetch } from '../src/http.ts'
 import { buildService, loadSettings } from '../src/runtime.ts'
 import { fakeFetch, json, sse, stream, timeout } from './fakes.ts'
@@ -108,6 +108,7 @@ describe('settings', () => {
     await expect(buildService(loadSettings({ MEMO_MEMORY_URL: 'https://memo.example/v1' }, directory))).rejects.toThrow(
       /OPENROUTER_API_KEY/,
     )
+    expect(DEFAULT_HEALTH_TIMEOUT_MS).toBeGreaterThanOrEqual(240_000)
   })
 })
 
