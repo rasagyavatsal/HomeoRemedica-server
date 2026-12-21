@@ -42,22 +42,25 @@ process.env.FIRESTORE_EMULATOR_HOST ??= FIRESTORE_EMULATOR
 class ScriptedChat implements ChatHandler {
   readonly #failed = new Set<string>()
 
-  async chat(request: ChatRequest, { onSources, onText, signal }: ChatOptions = {}): Promise<ChatResponse> {
-    const { message, history } = request
+  async chat(request: ChatRequest, { onProgress, onSources, onText, signal }: ChatOptions = {}): Promise<ChatResponse> {
+    const { message, history, mode } = request
     const compacted = shouldCompact(request) ? await this.compact(request, { signal }) : undefined
+    onProgress?.('Grounding query…')
     await sleep(50, undefined, { signal })
     if (message.includes(FAIL_ONCE) && !this.#failed.has(message)) {
       this.#failed.add(message)
       throw new ProviderTimeoutError('scripted timeout')
     }
+    onProgress?.(mode === 'deep' ? 'Narrowing differential…' : 'Refining differential & books…')
     onSources?.(SOURCES)
-    const answer = answerTo(message, history.findLast((turn) => turn.role === 'user')?.content)
+    onProgress?.('Synthesizing answer…')
+    const answer = answerTo(message, history.findLast((turn) => turn.role === 'user')?.content, mode)
     const delay = message.includes(SLOW) ? 100 : 5
     for (const word of answer.split(/(?<= )/)) {
       await sleep(delay, undefined, { signal })
       onText?.(word)
     }
-    return { answer, corpusVersion: 'e2e', model: 'scripted', sources: SOURCES, ...(compacted && { compacted }) }
+    return { answer, corpusVersion: 'homoeolm-1', model: 'scripted', sources: SOURCES, ...(compacted && { compacted }) }
   }
 
   async compact({ history }: CompactRequest, { signal }: { signal?: AbortSignal } = {}): Promise<CompactResponse> {

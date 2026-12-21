@@ -22,42 +22,14 @@ export const FAIL_ONCE = '[fail once]'
 /** A compacted chat's summary begins with this, then lists the questions it condensed. */
 export const SUMMARY_PREFIX = 'Earlier, the user asked:'
 
-/** Every answer cites the first two sources and not the third. */
-export const SOURCES = [
-  {
-    id: 'e2e/kent_lectures/nux-vomica-mind',
-    bookId: 'kent_lectures',
-    bookTitle: 'Kent, Lectures on Homoeopathic Materia Medica',
-    author: 'James Tyler Kent',
-    remedyName: 'NUX VOMICA',
-    sectionTitle: 'MIND',
-    passageIndexes: [1],
-    text: 'The Nux vomica patient is irritable, oversensitive to noise, light and odours.',
-  },
-  {
-    id: 'e2e/boericke_mm/bryonia-chill',
-    bookId: 'boericke_mm',
-    bookTitle: 'Boericke, Homoeopathic Materia Medica',
-    author: 'William Boericke',
-    remedyName: 'BRYONIA',
-    sectionTitle: 'FEVER',
-    passageIndexes: [2],
-    text: 'Bryonia: chill with external coldness, worse from every motion.',
-  },
-  {
-    id: 'e2e/clarke_mm/pulsatilla-mind',
-    bookId: 'clarke_mm',
-    bookTitle: 'Clarke, A Dictionary of Practical Materia Medica',
-    author: 'John Henry Clarke',
-    remedyName: 'PULSATILLA',
-    sectionTitle: 'MIND',
-    passageIndexes: [3],
-    text: 'Pulsatilla weeps easily and is consoled by sympathy.',
-  },
-]
+/** HomoeoLM-1 answers name books in prose and return no passage sources. */
+export const SOURCES = [] as const
 
-export function answerTo(question: string, previousQuestion: string | undefined): string {
+export function answerTo(question: string, previousQuestion: string | undefined, mode: 'fast' | 'deep' = 'fast'): string {
   const lead = previousQuestion ? `Following on from “${previousQuestion}”, the books` : 'The books'
-  const answer = `${lead} answer “${question}”: Kent describes the irritability of Nux vomica [1], and Boericke the chill of Bryonia [2].`
-  return question.includes(SLOW) ? `${answer} ${'Kent goes on at length. '.repeat(40)}` : answer
+  const modeNote = mode === 'deep' ? ' (deep review)' : ''
+  const answer =
+    `${lead}${modeNote} answer “${question}”: Kent's Repertory lists irritability under Nux vomica, ` +
+    "and Boericke's Materia Medica notes Bryonia is worse from every motion."
+  return question.includes(SLOW) ? `${answer} ${"Kent's Repertory goes on at length. ".repeat(40)}` : answer
 }
