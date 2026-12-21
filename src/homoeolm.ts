@@ -2,6 +2,7 @@
 
 import { BOOK_TITLES, detectBooksCited, extractRemediesFromText } from './books.ts'
 import type { ChatMode, ChatTurn, CompactRequest } from './contracts.ts'
+import { ProviderError } from './errors.ts'
 import { isRecord } from './http.ts'
 import type { ModelClient } from './llm.ts'
 
@@ -9,6 +10,7 @@ export const DEFAULT_EXECUTIVE_MODEL = 'google/gemma-4-26b-a4b-it'
 export const DEFAULT_MEMORY_MODEL = 'gemma-3-1b-it'
 export const DEFAULT_MEM_MAX_TOKENS = 200
 export const DEFAULT_EM_MAX_TOKENS = 8_192
+const MAX_MEM_QUESTIONS_PER_ROUND = 6
 
 export const STAGE1_EM_TEMP = 0.4
 export const STAGE1_MEM_TEMP = 0.1
@@ -792,10 +794,10 @@ export class MemoExecutiveEngine {
             }),
           ),
         )
-        const nonIdk = answers.map((answer) => answer.trim()).filter((answer) => !isIdk(answer))
+        const nonIdk = answers.map((answer) => answer.trim()).filter((answer) => answer && !isIdk(answer))
         const chosen = nonIdk[0] ?? (answers[0] ?? "I don't know.").trim()
-        cache.set(norm, chosen)
-        return { question: canonical, answer: chosen }
+        if (chosen) cache.set(norm, chosen)
+        return { question: canonical, answer: chosen || "I don't know." }
       }),
     )
     return results.filter((item) => item.question)
@@ -844,7 +846,7 @@ export class MemoExecutiveEngine {
         }
       }
     }
-    const parsedGrounding = parseSubQuestions(s1Json.grounding_questions)
+    const parsedGrounding = parseSubQuestions(s1Json.grounding_questions).slice(0, MAX_MEM_QUESTIONS_PER_ROUND)
     const groundingQs: SubQuestion[] = parsedGrounding.length ? parsedGrounding : [{ question: query, paraphrases: [] }]
 
     notify('Querying memory model…')
@@ -938,7 +940,7 @@ export class MemoExecutiveEngine {
           }
           entityConfirmed = s2Json.entity_confirmed === true
           const decision = cleanText(s2Json.decision).toLowerCase() || 'exhaust'
-          const subQs = parseSubQuestions(s2Json.sub_questions)
+          const subQs = parseSubQuestions(s2Json.sub_questions).slice(0, MAX_MEM_QUESTIONS_PER_ROUND)
           if (entityConfirmed || decision === 'exhaust' || turnsRemaining <= 0 || !subQs.length) {
             break
           }
@@ -987,7 +989,7 @@ export class MemoExecutiveEngine {
           entityConfirmed = false
         }
         const decision = String(s3Json.decision ?? 'answer').toLowerCase()
-        const subQs = parseSubQuestions(s3Json.sub_questions)
+        const subQs = parseSubQuestions(s3Json.sub_questions).slice(0, MAX_MEM_QUESTIONS_PER_ROUND)
         if (decision === 'answer' || !subQs.length) break
 
         const s3Responses = await this.#askMemBatch(subQs, {
@@ -1032,6 +1034,7 @@ export class MemoExecutiveEngine {
       })
       const finalJson = isRecord(finalRaw) ? finalRaw : {}
       answerText = cleanText(finalJson.answer)
+      if (!answerText) throw new ProviderError('Executive model returned an empty response')
       deductions = Array.isArray(finalJson.cross_book_deductions)
         ? finalJson.cross_book_deductions.map(cleanText).filter(Boolean)
         : []

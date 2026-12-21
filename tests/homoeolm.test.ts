@@ -387,14 +387,14 @@ describe('MemoExecutiveEngine', () => {
           sub_questions: [],
         },
         { decision: 'answer', new_facts: [{ entity: null, book: null, fact: 'Extra fact' }] },
-        { answer: null, cross_book_deductions: [null], follow_up_questions: [null] },
+        { answer: 'Grounded answer.', cross_book_deductions: [null], follow_up_questions: [null] },
       ],
     })
     const mem = new ScriptedModel('gemma-3-1b-it', { text: ['Fact 1.', 'Fact 2.'] })
 
     const result = await new MemoExecutiveEngine(em, mem).answer('dry cough', createSessionState(), { mode: 'deep' })
 
-    expect(result.answer).toBe('')
+    expect(result.answer).toBe('Grounded answer.')
     expect(result.candidateRemedies).toEqual(['Bryonia alba'])
     expect(result.trace.knownFacts).toEqual([
       { entity: 'Bryonia alba', book: 'Allen', fact: 'Dry cough' },
@@ -403,6 +403,22 @@ describe('MemoExecutiveEngine', () => {
     expect(result.trace.accumulatedClues).toEqual(['thirst'])
     expect(result.trace.rounds.map((r) => r.phase)).toEqual(['grounding', 'entity_pinning'])
     expect(mem.calls).toHaveLength(2)
+  })
+
+  it('caps MEM batch fan-out, skips caching empty MEM replies, and rejects empty synthesis answers', async () => {
+    const manyQs = Array.from({ length: 20 }, (_, i) => ({ question: `Q${i}?` }))
+    const em = new ScriptedModel('google/gemma-4-26b-a4b-it', {
+      json: [
+        { query_type: 'single_symptom', grounding_questions: manyQs },
+        { answer: '   ' },
+      ],
+    })
+    const mem = new ScriptedModel('gemma-3-1b-it', { text: Array(6).fill('   ') })
+    const state = createSessionState()
+
+    await expect(new MemoExecutiveEngine(em, mem).answer('cough', state, { mode: 'fast' })).rejects.toThrow(/empty response/)
+    expect(mem.calls).toHaveLength(6)
+    expect(state.memCache.size).toBe(0)
   })
 
   it('preserves summary when compactionPrompt drops older turns to fit maxChars', () => {
