@@ -81,15 +81,32 @@ export interface MemoAnswer {
   }
 }
 
-export function createSessionState(turns: readonly ChatTurn[] = [], summary?: string): SessionState {
+export interface SessionMemory {
+  accumulatedClues: string[]
+  knownFacts: KnownFact[]
+  candidateEntities: CandidateEntity[]
+  confirmedRemedies: string[]
+  memCache: Map<string, string>
+}
+
+export function createSessionState(
+  turns: readonly ChatTurn[] = [],
+  summary?: string,
+  memory?: Partial<SessionMemory>,
+): SessionState {
   return {
     turns: [...turns],
     summary,
-    accumulatedClues: [],
-    knownFacts: [],
-    candidateEntities: [],
-    confirmedRemedies: [],
-    memCache: new Map(),
+    accumulatedClues: memory?.accumulatedClues ? [...memory.accumulatedClues] : [],
+    knownFacts: memory?.knownFacts ? memory.knownFacts.map((fact) => ({ ...fact })) : [],
+    candidateEntities: memory?.candidateEntities
+      ? memory.candidateEntities.map((candidate) => ({
+          ...candidate,
+          ...(candidate.supporting_clues ? { supporting_clues: [...candidate.supporting_clues] } : {}),
+        }))
+      : [],
+    confirmedRemedies: memory?.confirmedRemedies ? [...memory.confirmedRemedies] : [],
+    memCache: memory?.memCache ? new Map(memory.memCache) : new Map(),
   }
 }
 
@@ -727,6 +744,7 @@ export class MemoExecutiveEngine {
   readonly #warmup: ((signal?: AbortSignal) => Promise<boolean>) | undefined
   readonly #warmupTtlMs: number
   #lastWarmAt = 0
+  #warmingInFlight: Promise<boolean> | undefined
 
   constructor(
     emClient: ModelClient,
@@ -765,6 +783,24 @@ export class MemoExecutiveEngine {
 
   get modelName(): string {
     return this.#em.model
+  }
+
+  /** Warm up a scale-to-zero Memory Model server once per TTL window, coalescing concurrent callers. */
+  async warm(signal?: AbortSignal): Promise<boolean> {
+    if (!this.#warmup) return false
+    if (this.#lastWarmAt && Date.now() - this.#lastWarmAt <= this.#warmupTtlMs) return true
+    if (!this.#warmingInFlight) {
+      this.#warmingInFlight = this.#warmup()
+        .then((ok) => {
+          if (ok) this.#lastWarmAt = Date.now()
+          return ok
+        })
+        .catch(() => false)
+        .finally(() => {
+          this.#warmingInFlight = undefined
+        })
+    }
+    return raceWithAbort(this.#warmingInFlight, signal)
   }
 
   async compact(request: CompactRequest, { signal }: { signal?: AbortSignal | undefined } = {}): Promise<string> {
@@ -829,15 +865,10 @@ export class MemoExecutiveEngine {
     let roundNum = 0
 
     // Kick off scale-to-zero Memory Model warmup alongside Stage 1 EM grounding when cold.
-    const needsWarmup = this.#warmup && (!this.#lastWarmAt || Date.now() - this.#lastWarmAt > this.#warmupTtlMs)
-    const warming = needsWarmup
-      ? this.#warmup!(signal)
-          .then((ok) => {
-            if (ok) this.#lastWarmAt = Date.now()
-            return ok
-          })
-          .catch(() => false)
-      : undefined
+    const warming =
+      this.#warmup && (!this.#lastWarmAt || Date.now() - this.#lastWarmAt > this.#warmupTtlMs)
+        ? this.warm(signal).catch(() => false)
+        : undefined
 
     // Stage 1: Grounding
     notify('Grounding query…')

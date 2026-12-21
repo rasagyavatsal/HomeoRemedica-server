@@ -45,6 +45,7 @@ import {
 export interface ChatHandler {
   chat(request: ChatRequest, options?: ChatOptions): Promise<ChatResponse>
   compact(request: CompactRequest, options?: { signal?: AbortSignal }): Promise<CompactResponse>
+  warmup?(options?: { signal?: AbortSignal }): Promise<boolean>
 }
 
 export interface AppDependencies {
@@ -137,6 +138,16 @@ export function createApp(
   })
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }))
+
+  app.post('/api/warmup', async (c) => {
+    try {
+      const service = await dependencies.getService()
+      const warmed = (await service.warmup?.({ signal: c.req.raw.signal })) ?? false
+      return c.json({ status: 'ok', warmed })
+    } catch {
+      return c.json({ status: 'ok', warmed: false })
+    }
+  })
 
   app.get('/api/books', (c) => c.json({ books: BOOKS } satisfies BookCatalog))
 
@@ -419,7 +430,7 @@ function chatFailure(error: unknown): { detail: string; status: ContentfulStatus
   return { detail: FAILURE_DETAILS[kind], status: FAILURE_STATUS[kind] }
 }
 
-// Anything that is not a provider's failure, such as a CorpusError from Qdrant, is internal.
+// Anything that is not a provider's failure is internal.
 function failureKind(error: unknown): FailureKind {
   if (error instanceof TokenExhaustionError) return 'token_exhaustion'
   if (isTimeout(error)) return 'timeout'

@@ -23,6 +23,7 @@ export interface Settings {
   memoryApiKey: string | undefined
   memoryModel: string
   maxOutputTokens: number
+  paraphrases: number
   budget: boolean
   /** Accounts are offered only when both Firebase settings are set. */
   firebaseProjectId: string | undefined
@@ -52,6 +53,10 @@ export function loadSettings(
   if (!/^\d+$/.test(maxOutputTokens) || +maxOutputTokens < 1 || +maxOutputTokens > DEFAULT_EM_MAX_TOKENS) {
     throw new ConfigurationError(`MEMO_MAX_OUTPUT_TOKENS must be an integer from 1 to ${DEFAULT_EM_MAX_TOKENS}`)
   }
+  const paraphrases = value('MEMO_PARAPHRASES') ?? '1'
+  if (!/^[123]$/.test(paraphrases)) {
+    throw new ConfigurationError('MEMO_PARAPHRASES must be 1, 2, or 3')
+  }
   const minAndroidVersionCode = value('MIN_ANDROID_VERSION_CODE') ?? '0'
   if (!/^\d{1,10}$/.test(minAndroidVersionCode) || +minAndroidVersionCode > 2_100_000_000) {
     throw new ConfigurationError('MIN_ANDROID_VERSION_CODE must be an Android versionCode')
@@ -59,11 +64,12 @@ export function loadSettings(
   const budgetRaw = (value('MEMO_BUDGET') ?? '').toLowerCase()
   return {
     openrouterApiKey: value('OPENROUTER_API_KEY'),
-    executiveModel: value('MEMO_EM_MODEL') ?? DEFAULT_EXECUTIVE_MODEL,
-    memoryUrl: value('MEMO_MEMORY_URL'),
-    memoryApiKey: value('MEMO_MEMORY_API_KEY'),
-    memoryModel: value('MEMO_MEMORY_MODEL') ?? DEFAULT_MEMORY_MODEL,
+    executiveModel: value('MEMO_EM_MODEL') ?? value('HOMEOLM_1_EM_MODEL') ?? DEFAULT_EXECUTIVE_MODEL,
+    memoryUrl: value('MEMO_MEMORY_URL') ?? value('HOMEOLM_1_MEMORY_URL'),
+    memoryApiKey: value('MEMO_MEMORY_API_KEY') ?? value('HOMEOLM_1_MEMORY_API_KEY'),
+    memoryModel: value('MEMO_MEMORY_MODEL') ?? value('HOMEOLM_1_MEMORY_MODEL') ?? DEFAULT_MEMORY_MODEL,
     maxOutputTokens: Number(maxOutputTokens),
+    paraphrases: Number(paraphrases),
     budget: budgetRaw === '1' || budgetRaw === 'true' || budgetRaw === 'yes',
     firebaseProjectId: value('FIREBASE_PROJECT_ID'),
     firebaseApiKey: value('FIREBASE_API_KEY'),
@@ -103,6 +109,8 @@ export async function buildService(settings: Settings): Promise<ChatService> {
     requireApiKey: true,
     apiKeyEnvName: 'OPENROUTER_API_KEY',
     label: 'OpenRouter',
+    maxConcurrent: 4,
+    maxAttempts: 6,
     defaultExtraBody: buildOpenRouterExtraBody(settings.executiveModel, { budget: settings.budget }),
   })
   const memClient = new OpenAIChatClient({
@@ -111,13 +119,18 @@ export async function buildService(settings: Settings): Promise<ChatService> {
     apiKey: settings.memoryApiKey,
     label: 'Memory Model',
     timeoutMs: 180_000,
-    maxAttempts: 4,
+    maxConcurrent: 8,
+    maxAttempts: 6,
   })
   const engine = new MemoExecutiveEngine(emClient, memClient, {
     emMaxTokens: settings.maxOutputTokens,
+    paraphrases: settings.paraphrases,
     warmup: (signal) => pingHealth(settings.memoryUrl!, { signal }),
   })
-  return new ChatService({ engine })
+  return new ChatService({
+    engine,
+    getUsage: () => ({ em: emClient.usage.summary(), mem: memClient.usage.summary() }),
+  })
 }
 
 /** Sign-in and saved chats, or null when Firebase is not configured. */

@@ -38,6 +38,7 @@ describe('settings', () => {
       memoryApiKey: 'memory-key',
       memoryModel: 'gemma-3-1b-it',
       maxOutputTokens: 8_192,
+      paraphrases: 1,
       budget: false,
       firebaseProjectId: undefined,
       firebaseApiKey: undefined,
@@ -45,6 +46,29 @@ describe('settings', () => {
       webOrigins: [],
       minAndroidVersionCode: 0,
     })
+  })
+
+  it('falls back to HOMEOLM_1_* variables and validates MEMO_PARAPHRASES', () => {
+    const settings = loadSettings(
+      {
+        HOMEOLM_1_EM_MODEL: 'custom/em',
+        HOMEOLM_1_MEMORY_URL: 'https://cli-memo.example/v1',
+        HOMEOLM_1_MEMORY_API_KEY: 'cli-key',
+        HOMEOLM_1_MEMORY_MODEL: 'cli-mem',
+        MEMO_PARAPHRASES: '3',
+      },
+      directory,
+    )
+    expect(settings).toMatchObject({
+      executiveModel: 'custom/em',
+      memoryUrl: 'https://cli-memo.example/v1',
+      memoryApiKey: 'cli-key',
+      memoryModel: 'cli-mem',
+      paraphrases: 3,
+    })
+    for (const invalid of ['0', '4', 'two', '1.5']) {
+      expect(() => loadSettings({ MEMO_PARAPHRASES: invalid }, directory)).toThrow(/MEMO_PARAPHRASES/)
+    }
   })
 
   it('prefers the environment, then .env.local, then .env', () => {
@@ -103,10 +127,17 @@ describe('OpenAI chat client', () => {
   const delta = (content: string, extra: Record<string, unknown> = {}) => ({ choices: [{ delta: { content }, ...extra }] })
 
   it('streams a chat completion and forwards tokens', async () => {
-    const fetch = fakeFetch(sse(delta('Allen notes '), delta('restlessness.', { finish_reason: 'stop' }), { choices: [] }))
+    const fetch = fakeFetch(
+      sse(
+        delta('Allen notes '),
+        delta('restlessness.', { finish_reason: 'stop' }),
+        { choices: [], usage: { prompt_tokens: 120, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 40 } } },
+      ),
+    )
     const pieces: string[] = []
+    const llm = client(fetch)
 
-    const answer = await client(fetch).chatStream([{ role: 'user', content: 'Arsenicum?' }], {
+    const answer = await llm.chatStream([{ role: 'user', content: 'Arsenicum?' }], {
       temperature: 0.3,
       maxTokens: 4_096,
       onToken: (text) => pieces.push(text),
@@ -114,6 +145,13 @@ describe('OpenAI chat client', () => {
 
     expect(answer).toBe('Allen notes restlessness.')
     expect(pieces).toEqual(['Allen notes ', 'restlessness.'])
+    expect(llm.usage.summary()).toEqual({
+      requests: 1,
+      failures: 0,
+      promptTokens: 120,
+      completionTokens: 30,
+      cachedTokens: 40,
+    })
     expect(fetch.calls[0]).toMatchObject({
       url: `${DEFAULT_OPENROUTER_BASE_URL}/chat/completions`,
       method: 'POST',
@@ -128,7 +166,32 @@ describe('OpenAI chat client', () => {
         temperature: 0.3,
         max_tokens: 4_096,
         stream: true,
+        stream_options: { include_usage: true },
       },
+    })
+  })
+
+  it('bounds concurrent requests with maxConcurrent and records failures', async () => {
+    let active = 0
+    let maxActive = 0
+    const fetch: Fetch = async () => {
+      active++
+      maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      active--
+      return json({ choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: 10, completion_tokens: 5 } })
+    }
+    const llm = client(fetch, { maxConcurrent: 2 })
+    const replies = await Promise.all(Array.from({ length: 5 }, () => llm.chat([{ role: 'user', content: 'q' }])))
+
+    expect(replies).toEqual(['ok', 'ok', 'ok', 'ok', 'ok'])
+    expect(maxActive).toBe(2)
+    expect(llm.usage.summary()).toEqual({
+      requests: 5,
+      failures: 0,
+      promptTokens: 50,
+      completionTokens: 25,
+      cachedTokens: 0,
     })
   })
 

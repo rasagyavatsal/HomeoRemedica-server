@@ -200,3 +200,53 @@ describe('compaction', () => {
     await expect(new ChatService({ engine }).chat(request({ message: 'question' }))).rejects.toBe(failure)
   })
 })
+
+describe('multi-turn session state persistence', () => {
+  it('carries clues, facts, candidates, confirmed remedies, and memCache across turns without leaking failed turns', async () => {
+    const seen: { clues: string[]; facts: number; candidates: number; remedies: string[]; cacheSize: number }[] = []
+    let turn = 0
+    const engine: HomoeoLMEngine = {
+      modelName: 'google/gemma-4-26b-a4b-it',
+      async answer(_query, state) {
+        seen.push({
+          clues: [...state.accumulatedClues],
+          facts: state.knownFacts.length,
+          candidates: state.candidateEntities.length,
+          remedies: [...state.confirmedRemedies],
+          cacheSize: state.memCache.size,
+        })
+        turn++
+        state.accumulatedClues.push(`clue-${turn}`)
+        state.knownFacts.push({ entity: 'Bryonia', book: "Allen's Keynotes", fact: `fact-${turn}` })
+        state.candidateEntities = [{ name: 'Bryonia', rank: 1 }]
+        state.confirmedRemedies = ['Bryonia']
+        state.memCache.set(`q-${turn}`, `a-${turn}`)
+        if (turn === 2) throw new ProviderTimeoutError('boom')
+        return {
+          queryType: 'single_symptom',
+          answer: `Reply ${turn}`,
+          followUpQuestions: [],
+          booksCited: [],
+          candidateRemedies: ['Bryonia'],
+          crossBookDeductions: [],
+          trace: { rounds: [], knownFacts: state.knownFacts, accumulatedClues: state.accumulatedClues },
+        }
+      },
+      async compact() {
+        return 'summary'
+      },
+    }
+    const service = new ChatService({ engine })
+
+    await service.chat(request({ message: 'Headache worse motion' }))
+    const history1 = advanceHistory([], 'Headache worse motion', 'Reply 1')
+    await expect(service.chat(request({ message: 'Retry?', history: history1 }))).rejects.toBeInstanceOf(ProviderTimeoutError)
+    await service.chat(request({ message: 'Thirst?', history: history1 }))
+
+    expect(seen).toEqual([
+      { clues: [], facts: 0, candidates: 0, remedies: [], cacheSize: 0 },
+      { clues: ['clue-1'], facts: 1, candidates: 1, remedies: ['Bryonia'], cacheSize: 1 },
+      { clues: ['clue-1'], facts: 1, candidates: 1, remedies: ['Bryonia'], cacheSize: 1 },
+    ])
+  })
+})

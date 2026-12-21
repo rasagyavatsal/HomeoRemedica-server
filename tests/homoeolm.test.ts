@@ -476,4 +476,32 @@ describe('MemoExecutiveEngine', () => {
     expect(prompt).toContain('A: Bryonia is aggravated by motion.')
     expect(prompt).toContain('NEVER emit horizontal rules')
   })
+
+  it('coalesces concurrent warm() calls and keeps warmup alive if one caller aborts', async () => {
+    let calls = 0
+    let resolveWarm!: (value: boolean) => void
+    const engine = new MemoExecutiveEngine(
+      { model: 'em', chat: async () => '', chatJson: async () => ({}) },
+      { model: 'mem', chat: async () => '', chatJson: async () => ({}) },
+      {
+        warmup: () => {
+          calls++
+          return new Promise<boolean>((resolve) => {
+            resolveWarm = resolve
+          })
+        },
+        warmupTtlMs: 60_000,
+      },
+    )
+    const controller = new AbortController()
+    const first = engine.warm(controller.signal)
+    const second = engine.warm()
+    controller.abort()
+
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' })
+    resolveWarm(true)
+    expect(await second).toBe(true)
+    expect(await engine.warm()).toBe(true)
+    expect(calls).toBe(1)
+  })
 })

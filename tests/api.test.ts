@@ -44,6 +44,14 @@ class StubService implements ChatHandler {
     if (this.failure !== null) throw this.failure
     return { summary: 'The user asked about Nux vomica.', history: request.history.slice(-2) }
   }
+
+  warmed = true
+  warmupCalls = 0
+  async warmup(): Promise<boolean> {
+    this.warmupCalls++
+    if (this.failure !== null) throw this.failure
+    return this.warmed
+  }
 }
 
 const unexpected = (message: string) => () => {
@@ -565,6 +573,7 @@ describe('production dependencies', () => {
     memoryApiKey: 'memory-key',
     memoryModel: 'gemma-3-1b-it',
     maxOutputTokens: 8_192,
+    paraphrases: 1,
     budget: false,
     firebaseProjectId: undefined,
     firebaseApiKey: undefined,
@@ -609,5 +618,18 @@ describe('production dependencies', () => {
     const response = await createApp({ ...dependencies, getAccounts: () => null }, { rateLimiter: null }).request('/api/config')
 
     expect(await response.json()).toEqual({ auth: null, minAndroidVersionCode: 42 })
+  })
+
+  it('exposes POST /api/warmup and fails softly when unconfigured or failing', async () => {
+    const { app, service } = setup()
+    const ok = await app.request('/api/warmup', { method: 'POST' })
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toEqual({ status: 'ok', warmed: true })
+    expect(service.warmupCalls).toBe(1)
+
+    service.failure = new ConfigurationError('not configured')
+    const soft = await app.request('/api/warmup', { method: 'POST' })
+    expect(soft.status).toBe(200)
+    expect(await soft.json()).toEqual({ status: 'ok', warmed: false })
   })
 })
