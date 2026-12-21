@@ -16,10 +16,11 @@ export function shouldCompact({ history, summary }: { history: readonly ChatTurn
 /** The history after an answer; a compacted chat's summary counts against the same limit. */
 export function advanceHistory(history: readonly ChatTurn[], message: string, answer: string, summary?: string): ChatTurn[] {
   const trimmedAnswer = answer.slice(0, MAX_TURN_CHARS).trim()
+  if (!trimmedAnswer) return [...history]
   const turns: ChatTurn[] = [
     ...history,
     { role: 'user', content: message },
-    ...(trimmedAnswer ? [{ role: 'assistant' as const, content: trimmedAnswer }] : []),
+    { role: 'assistant', content: trimmedAnswer },
   ]
   let recent = turns.slice(-MAX_HISTORY_TURNS)
   while (contextChars(recent, summary) > MAX_HISTORY_CHARS) {

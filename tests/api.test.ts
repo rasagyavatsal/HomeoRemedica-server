@@ -222,7 +222,10 @@ it('retains the latest twenty history turns', async () => {
 
 it('limits history characters and truncates the answer only in history', async () => {
   const { service, post } = setup()
-  const history = [...'abcd'].map((character) => ({ role: 'user', content: character.repeat(4_000) }))
+  const history = [...'abcd'].map((character, index) => ({
+    role: index % 2 ? ('assistant' as const) : ('user' as const),
+    content: character.repeat(4_000),
+  }))
   service.answer = 'answer '.repeat(700)
 
   const response = await post({ message: 'New question?', history })
@@ -240,7 +243,10 @@ it('limits history characters and truncates the answer only in history', async (
 
 it('counts a compacted chat’s summary against the history limit', async () => {
   const { service, post } = setup()
-  const history = [...'abc'].map((character) => ({ role: 'user', content: character.repeat(4_000) }))
+  const history = [...'abc'].map((character, index) => ({
+    role: index % 2 ? ('assistant' as const) : ('user' as const),
+    content: character.repeat(4_000),
+  }))
   const summary = 's'.repeat(3_990)
 
   const response = await post({ message: 'New question?', history, summary })

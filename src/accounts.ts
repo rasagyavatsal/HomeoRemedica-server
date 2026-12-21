@@ -1,5 +1,7 @@
 /** Signed-in users, the chats saved to their accounts and their ratings of answers, kept in Firebase. */
 
+import { isDeepStrictEqual } from 'node:util'
+
 import { type App, initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { FieldPath, FieldValue, type Firestore, getFirestore } from 'firebase-admin/firestore'
@@ -45,8 +47,8 @@ export interface Accounts {
   readonly config: AuthConfig
   readonly chats: ChatStore
   readonly feedback: FeedbackStore
-  /** The user a Firebase ID token belongs to, or undefined when it is invalid or expired. */
-  user(idToken: string): Promise<User | undefined>
+  /** The user a Firebase ID token belongs to, or undefined when it is invalid, expired, or (when requested) revoked. */
+  user(idToken: string, options?: { checkRevoked?: boolean }): Promise<User | undefined>
   /** Remove the sign-in itself; delete the user's chats first. */
   deleteUser(userId: string): Promise<void>
 }
@@ -60,9 +62,9 @@ export function firebaseAccounts(config: AuthConfig): Accounts {
     config,
     chats: new FirestoreChatStore(db),
     feedback: new FirestoreFeedbackStore(db),
-    async user(idToken) {
+    async user(idToken, options) {
       try {
-        const token = await auth.verifyIdToken(idToken)
+        const token = await auth.verifyIdToken(idToken, options?.checkRevoked === true)
         return {
           id: token.uid,
           verified: token.email_verified === true,
@@ -90,6 +92,16 @@ function firestore(app: App): Firestore {
   return db
 }
 
+function normalizeMessage(message: SavedMessage): SavedMessage {
+  return {
+    id: message.id,
+    role: message.role,
+    content: message.content,
+    ...(message.sources !== undefined && { sources: message.sources }),
+    ...(message.status !== undefined && { status: message.status }),
+  }
+}
+
 function isAuthError(error: unknown): error is { code: string } {
   return typeof error === 'object' && error !== null && 'code' in error
     && typeof error.code === 'string' && error.code.startsWith('auth/') && error.code !== 'auth/internal-error'
@@ -97,8 +109,7 @@ function isAuthError(error: unknown): error is { code: string } {
 
 /**
  * Chats under `users/{userId}/chats/{chatId}`, each message in its own document so a long chat
- * stays under Firestore's document size limit. Messages are only appended, so a save writes
- * just the ones the stored chat does not have yet.
+ * stays under Firestore's document size limit. A save writes only new or changed messages.
  */
 export class FirestoreChatStore implements ChatStore {
   readonly #db: Firestore
@@ -141,10 +152,26 @@ export class FirestoreChatStore implements ChatStore {
     const message = (index: number) => chat.collection('messages').doc(String(index).padStart(4, '0'))
     return this.#db.runTransaction(async (transaction) => {
       const stored: number = (await transaction.get(chat)).get('messageCount') ?? 0
-      for (let index = stored; index < messages.length; index++) transaction.set(message(index), messages[index]!)
+      const overlap = Math.min(stored, messages.length)
+      const existing = overlap > 0
+        ? await transaction.getAll(...Array.from({ length: overlap }, (_, index) => message(index)))
+        : []
+      let written = 0
+      for (let index = 0; index < overlap; index++) {
+        const current = existing[index]?.exists ? normalizeMessage(existing[index]!.data() as SavedMessage) : undefined
+        const next = normalizeMessage(messages[index]!)
+        if (!current || !isDeepStrictEqual(current, next)) {
+          transaction.set(message(index), messages[index]!)
+          written++
+        }
+      }
+      for (let index = stored; index < messages.length; index++) {
+        transaction.set(message(index), messages[index]!)
+        written++
+      }
       for (let index = messages.length; index < stored; index++) transaction.delete(message(index))
       transaction.set(chat, { title, updatedAt, history, summary, messageCount: messages.length })
-      return Math.max(0, messages.length - stored)
+      return written
     })
   }
 

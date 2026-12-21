@@ -42,7 +42,12 @@ export const ChatRequestSchema = z
   .transform(({ symptoms: _symptoms, diseases: _diseases, ...request }) => request)
 
 function historySchema() {
-  return z.array(ChatTurnSchema).max(MAX_HISTORY_TURNS, { error: `history must not exceed ${MAX_HISTORY_TURNS} turns` })
+  return z
+    .array(ChatTurnSchema)
+    .max(MAX_HISTORY_TURNS, { error: `history must not exceed ${MAX_HISTORY_TURNS} turns` })
+    .refine((turns) => turns.every((turn, index) => index === 0 || turn.role !== turns[index - 1]!.role), {
+      error: 'history turns must alternate between user and assistant',
+    })
 }
 
 /** The latest exchange, which compaction keeps word for word so follow-ups still resolve. */
@@ -172,6 +177,7 @@ export const SavedMessageSchema = z.strictObject({
   role: z.enum(['user', 'assistant']),
   content: z.string().max(MAX_GENERATED_ANSWER_CHARS),
   sources: z.array(SavedCitationSchema).max(MAX_SAVED_SOURCES).optional(),
+  status: z.enum(['stopped']).optional(),
 })
 
 /** `PUT /api/chats/:id`: the whole chat, as the client shows it. */

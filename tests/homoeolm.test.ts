@@ -72,6 +72,12 @@ describe('books and text helpers', () => {
     expect(detectBooksCited('A challenging, fallen case from Kentucky with generic keynotes and repertory rubrics.')).toEqual([])
     expect(detectBooksCited("Boenninghausen's repertory lists this.")).toEqual(["Boenninghausen's Therapeutic Pocket Book"])
     expect(extractRemediesFromText('Bryónia alba and Rhus-toxicodendron')).toEqual(['Bryonia alba', 'Rhus toxicodendron'])
+    expect(extractRemediesFromText('Compare Bryonia, Calc carb, and Rhus tox.')).toEqual([
+      'Bryonia alba',
+      'Calcarea carbonica',
+      'Rhus toxicodendron',
+    ])
+    expect(extractRemediesFromText('Tell me about Calcarea phosphorica')).toEqual(['Calcarea phosphorica'])
   })
 
   it('parses fenced and prose-wrapped JSON', () => {
@@ -84,6 +90,10 @@ describe('books and text helpers', () => {
 
   it('classifies queries and parses streamed synthesis sections', () => {
     expect(classifyQuery('Arsenicum album', createSessionState())).toBe('remedy_query')
+    expect(classifyQuery('Petroleum', createSessionState())).toBe('remedy_query')
+    expect(classifyQuery('Tell me about Petroleum', createSessionState())).toBe('remedy_query')
+    expect(classifyQuery('He spilled petroleum on his hands and got itching', createSessionState())).toBe('couple_symptoms')
+    expect(classifyQuery('Spilled borax in the kitchen', createSessionState())).toBe('single_symptom')
     expect(classifyQuery('thirst', createSessionState())).toBe('single_symptom')
     expect(classifyQuery('thirst, chill, and restlessness', createSessionState())).toBe('couple_symptoms')
     expect(classifyQuery('more details', createSessionState([{ role: 'user', content: 'hi' }]))).toBe('followup_reply')

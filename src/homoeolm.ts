@@ -1,6 +1,6 @@
 /** HomoeoLM-1 MeMo Executive Engine (fast unified refinement and deep 3-stage modes). */
 
-import { BOOK_TITLES, detectBooksCited, extractRemediesFromText } from './books.ts'
+import { BOOK_TITLES, ENGLISH_NOUN_REMEDIES, detectBooksCited, extractRemediesFromText } from './books.ts'
 import type { ChatMode, ChatTurn, CompactRequest } from './contracts.ts'
 import { ProviderError } from './errors.ts'
 import { isRecord } from './http.ts'
@@ -149,11 +149,16 @@ export function pickBestCandidates(
   }
 }
 
+const REMEDY_QUERY_CONTEXT =
+  /\b(?:compare|keynotes?|materia medica|repertory|remedy|remedies|about|profile|indications?|symptoms of|differentiate|modalit(?:y|ies))\b/i
+
 export function classifyQuery(query: string, state: Pick<SessionState, 'turns'>): string {
   if (state.turns.length > 0) return 'followup_reply'
   const remedies = extractRemediesFromText(query)
   const words = query.trim().split(/\s+/).filter(Boolean)
-  if (remedies.length && words.length <= 35) return 'remedy_query'
+  const hasSpecificRemedy = remedies.some((name) => !ENGLISH_NOUN_REMEDIES.has(name))
+  const asksAboutRemedy = remedies.length > 0 && (hasSpecificRemedy || words.length <= 4 || REMEDY_QUERY_CONTEXT.test(query))
+  if (asksAboutRemedy && words.length <= 35) return 'remedy_query'
   if (words.length >= 45) return 'case_history'
   const clauses = query
     .split(/[,;]+|\band\b|\bwith\b/i)

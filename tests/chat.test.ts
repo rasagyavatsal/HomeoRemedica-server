@@ -133,8 +133,8 @@ it('streams and truncates answers within the saved-chat and feedback limits with
   expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(emojiStreamed)).toBe(false)
 })
 
-it('does not append an empty assistant turn to history', () => {
-  expect(advanceHistory([], 'question', '   ')).toEqual([{ role: 'user', content: 'question' }])
+it('does not advance history when the assistant answer is blank', () => {
+  expect(advanceHistory([], 'question', '   ')).toEqual([])
 })
 
 it('drops confirmed symptoms and diseases sent by older Android builds', () => {
@@ -145,9 +145,18 @@ it('drops confirmed symptoms and diseases sent by older Android builds', () => {
   })
 })
 
-it('rejects oversized history budgets and unknown modes', () => {
+it('rejects oversized history budgets, non-alternating history, and unknown modes', () => {
   const history = Array(5).fill({ role: 'user', content: 'x'.repeat(4_000) })
   expect(() => request({ message: 'question', history })).toThrow(/history must not exceed/)
+  expect(() =>
+    request({
+      message: 'question',
+      history: [
+        { role: 'assistant', content: 'a' },
+        { role: 'assistant', content: 'b' },
+      ],
+    }),
+  ).toThrow(/alternate between user and assistant/)
   expect(() => request({ message: 'question', mode: 'invalid' })).toThrow(/mode must be/)
 })
 

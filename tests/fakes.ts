@@ -76,9 +76,14 @@ export class MemoryChatStore implements ChatStore {
 
   async put(userId: string, chatId: string, chat: SavedChat): Promise<number> {
     const chats = this.#chats(userId)
-    const stored = chats.get(chatId)?.messages.length ?? 0
+    const previous = chats.get(chatId)
+    const overlap = Math.min(previous?.messages.length ?? 0, chat.messages.length)
+    let written = Math.max(0, chat.messages.length - overlap)
+    for (let index = 0; index < overlap; index++) {
+      if (JSON.stringify(previous!.messages[index]) !== JSON.stringify(chat.messages[index])) written++
+    }
     chats.set(chatId, chat)
-    return Math.max(0, chat.messages.length - stored)
+    return written
   }
 
   async delete(userId: string, chatId: string) {
@@ -142,14 +147,17 @@ export class MemoryFeedbackStore implements FeedbackStore {
 export function fakeAccounts(
   chats = new MemoryChatStore(),
   feedback = new MemoryFeedbackStore(),
-): Accounts & { chats: MemoryChatStore; feedback: MemoryFeedbackStore; deleted: string[] } {
+): Accounts & { chats: MemoryChatStore; feedback: MemoryFeedbackStore; deleted: string[]; authChecks: boolean[] } {
   const deleted: string[] = []
+  const authChecks: boolean[] = []
   return {
     config: { apiKey: 'public-key', authDomain: 'test.firebaseapp.com', projectId: 'test' },
     chats,
     feedback,
     deleted,
-    async user(idToken) {
+    authChecks,
+    async user(idToken, options) {
+      authChecks.push(options?.checkRevoked === true)
       const match = idToken.match(/^token-(.+?)(?:-(unverified|anon))?$/)
       if (!match) return undefined
       const kind = match[2]

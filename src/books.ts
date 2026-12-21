@@ -213,10 +213,66 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-const CANONICAL_PATTERNS: readonly (readonly [string, RegExp])[] = CANONICAL_REMEDY_NAMES.map((name) => [
-  name,
-  new RegExp(`(?<![a-z])${escapeRegex(name.toLowerCase())}(?![a-z])`),
+/** Canonical single-word remedies that also appear as common English nouns. */
+export const ENGLISH_NOUN_REMEDIES: ReadonlySet<string> = new Set([
+  'Petroleum',
+  'Borax',
+  'Opium',
+  'Sulphur',
+  'Phosphorus',
 ])
+
+// Unambiguous homoeopathic short names and abbreviations (never bare salt genera like calcarea/arsenicum/ferrum/mercurius).
+const REMEDY_ALIASES: readonly (readonly [string, string])[] = [
+  ['bryonia', 'Bryonia alba'],
+  ['pulsatilla', 'Pulsatilla nigricans'],
+  ['lycopodium', 'Lycopodium clavatum'],
+  ['silicea', 'Silicea terra'],
+  ['lachesis', 'Lachesis muta'],
+  ['gelsemium', 'Gelsemium sempervirens'],
+  ['ignatia', 'Ignatia amara'],
+  ['arnica', 'Arnica montana'],
+  ['aconite', 'Aconitum napellus'],
+  ['calc carb', 'Calcarea carbonica'],
+  ['calc phos', 'Calcarea phosphorica'],
+  ['calc fluor', 'Calcarea fluorica'],
+  ['calc sulph', 'Calcarea sulphurica'],
+  ['ars alb', 'Arsenicum album'],
+  ['ars iod', 'Arsenicum iodatum'],
+  ['rhus tox', 'Rhus toxicodendron'],
+  ['nat mur', 'Natrum muriaticum'],
+  ['nat sulph', 'Natrum sulphuricum'],
+  ['nat phos', 'Natrum phosphoricum'],
+  ['nat carb', 'Natrum carbonicum'],
+  ['kali bich', 'Kali bichromicum'],
+  ['kali carb', 'Kali carbonicum'],
+  ['kali phos', 'Kali phosphoricum'],
+  ['mag phos', 'Magnesia phosphorica'],
+  ['mag carb', 'Magnesia carbonica'],
+  ['hepar sulph', 'Hepar sulphuris calcareum'],
+  ['ant tart', 'Antimonium tartaricum'],
+  ['ant crud', 'Antimonium crudum'],
+  ['arg nit', 'Argentum nitricum'],
+  ['merc sol', 'Mercurius solubilis'],
+  ['merc cor', 'Mercurius corrosivus'],
+  ['carbo veg', 'Carbo vegetabilis'],
+  ['nux vom', 'Nux vomica'],
+  ['phos acid', 'Phosphoricum acidum'],
+  ['phos ac', 'Phosphoricum acidum'],
+  ['nit acid', 'Nitricum acidum'],
+  ['nit ac', 'Nitricum acidum'],
+]
+
+const CANONICAL_PATTERNS: readonly (readonly [string, RegExp])[] = [
+  ...CANONICAL_REMEDY_NAMES.map((name): readonly [string, RegExp] => [
+    name,
+    new RegExp(`(?<![a-z])${escapeRegex(name.toLowerCase())}(?![a-z])`),
+  ]),
+  ...REMEDY_ALIASES.map(([alias, canonical]): readonly [string, RegExp] => [
+    canonical,
+    new RegExp(`(?<![a-z])${escapeRegex(alias)}(?![a-z])`),
+  ]),
+]
 
 function normalizeForMatch(text: string): string {
   return text

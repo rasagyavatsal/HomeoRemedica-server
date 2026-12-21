@@ -147,18 +147,22 @@ export function createApp(
     } satisfies ClientConfig),
   )
 
-  const signedIn = createMiddleware<SignedIn>(async (c, next) => {
-    const accounts = dependencies.getAccounts?.() ?? null
-    if (!accounts) return c.json({ detail: 'Accounts are not available on this server.' }, 503)
-    const token = c.req.header('Authorization')?.match(/^Bearer (\S+)$/)?.[1]
-    const user = token ? await accounts.user(token) : undefined
-    if (!user) return c.json({ detail: 'Please sign in again.' }, 401)
-    c.set('accounts', accounts)
-    c.set('userId', user.id)
-    c.set('verified', user.verified)
-    c.set('anonymous', user.anonymous)
-    await next()
-  })
+  const authenticate = (checkRevoked: boolean) =>
+    createMiddleware<SignedIn>(async (c, next) => {
+      const accounts = dependencies.getAccounts?.() ?? null
+      if (!accounts) return c.json({ detail: 'Accounts are not available on this server.' }, 503)
+      const token = c.req.header('Authorization')?.match(/^Bearer (\S+)$/)?.[1]
+      const user = token ? await accounts.user(token, checkRevoked ? { checkRevoked: true } : undefined) : undefined
+      if (!user) return c.json({ detail: 'Please sign in again.' }, 401)
+      c.set('accounts', accounts)
+      c.set('userId', user.id)
+      c.set('verified', user.verified)
+      c.set('anonymous', user.anonymous)
+      await next()
+    })
+  const signedIn = authenticate(false)
+  // Mutating routes check revocation so deleted accounts cannot recreate data during the token TTL.
+  const signedInWrite = authenticate(true)
 
   const chatId = createMiddleware(async (c, next) => {
     if (!CHAT_ID.test(c.req.param('id') ?? '')) return c.json({ detail: 'Chat not found.' }, 404)
@@ -169,7 +173,7 @@ export function createApp(
     return c.json({ chats: await c.var.accounts.chats.list(c.var.userId) } satisfies ChatList)
   })
 
-  app.delete('/api/chats', signedIn, async (c) => {
+  app.delete('/api/chats', signedInWrite, async (c) => {
     await c.var.accounts.chats.deleteAll(c.var.userId)
     return c.body(null, 204)
   })
@@ -181,7 +185,7 @@ export function createApp(
 
   app.put(
     '/api/chats/:id',
-    signedIn,
+    signedInWrite,
     chatId,
     bodyLimit({ maxSize: MAX_SAVED_CHAT_BYTES, onError: (c) => c.json({ detail: 'This chat is too long to save.' }, 413) }),
     async (c) => {
@@ -212,7 +216,7 @@ export function createApp(
     return c.json({ ratings } satisfies ChatRatings)
   })
 
-  app.delete('/api/chats/:id', signedIn, chatId, async (c) => {
+  app.delete('/api/chats/:id', signedInWrite, chatId, async (c) => {
     const id = c.req.param('id')
     await c.var.accounts.chats.delete(c.var.userId, id)
     await c.var.accounts.feedback.deleteForChat(c.var.userId, id)
@@ -222,7 +226,7 @@ export function createApp(
   // One document per answer, so rating it again replaces the earlier ratings.
   app.put(
     '/api/feedback/:id',
-    signedIn,
+    signedInWrite,
     bodyLimit({ maxSize: MAX_FEEDBACK_BYTES, onError: (c) => c.json({ detail: 'This feedback is too long to send.' }, 413) }),
     async (c) => {
       const id = c.req.param('id')
@@ -245,7 +249,7 @@ export function createApp(
   // Move an anonymous guest session's chats and ratings into a verified account, then remove the guest session.
   app.post(
     '/api/account/merge',
-    signedIn,
+    signedInWrite,
     bodyLimit({ maxSize: MAX_MERGE_BYTES, onError: (c) => c.json({ detail: 'Request is too large.' }, 413) }),
     async (c) => {
       if (!c.var.verified || c.var.anonymous) {
@@ -253,7 +257,7 @@ export function createApp(
       }
       const body = await readBody(c, MergeAccountRequestSchema)
       if (body instanceof Response) return body
-      const from = await c.var.accounts.user(body.fromToken)
+      const from = await c.var.accounts.user(body.fromToken, { checkRevoked: true })
       if (!from || !from.anonymous) return c.json({ detail: 'Only an anonymous session can be merged.' }, 400)
       if (from.id === c.var.userId) return c.body(null, 204)
       await c.var.accounts.chats.moveAll(from.id, c.var.userId)
@@ -265,7 +269,7 @@ export function createApp(
   )
 
   // Delete the chats first, so a failure leaves an account the user can still sign in to.
-  app.delete('/api/account', signedIn, async (c) => {
+  app.delete('/api/account', signedInWrite, async (c) => {
     await c.var.accounts.chats.deleteAll(c.var.userId)
     await c.var.accounts.deleteUser(c.var.userId)
     return c.body(null, 204)

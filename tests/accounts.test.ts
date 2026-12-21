@@ -106,6 +106,55 @@ describe('saved chats', () => {
     expect((await read(await request('GET', '/api/chats/chat-1'))).summary).toBe('The user asked about Arnica.')
   })
 
+  it('persists stopped message status and updates modified earlier messages', async () => {
+    const { request } = setup()
+    const initial: SavedChat = {
+      ...chat('Arsenicum keynotes', 1_000),
+      messages: [
+        { id: 0, role: 'user', content: 'Arsenicum keynotes' },
+        { id: 1, role: 'assistant', content: 'Partial text', status: 'stopped' },
+      ],
+    }
+
+    expect((await request('PUT', '/api/chats/chat-1', { body: initial })).status).toBe(200)
+    expect((await read(await request('GET', '/api/chats/chat-1'))).messages[1]).toEqual({
+      id: 1,
+      role: 'assistant',
+      content: 'Partial text',
+      status: 'stopped',
+    })
+
+    const revised: SavedChat = {
+      ...initial,
+      updatedAt: 2_000,
+      messages: [
+        initial.messages[0]!,
+        { id: 1, role: 'assistant', content: 'Complete text' },
+      ],
+    }
+    expect((await request('PUT', '/api/chats/chat-1', { body: revised })).status).toBe(200)
+    expect((await read(await request('GET', '/api/chats/chat-1'))).messages[1]).toEqual({
+      id: 1,
+      role: 'assistant',
+      content: 'Complete text',
+    })
+  })
+
+  it('checks token revocation on mutating account routes', async () => {
+    const { request, accounts } = setup()
+
+    await request('GET', '/api/chats')
+    expect(accounts.authChecks).toEqual([false])
+
+    await request('PUT', '/api/chats/chat-1', { body: chat('Case') })
+    await request('DELETE', '/api/chats/chat-1')
+    await request('DELETE', '/api/chats')
+    await request('PUT', '/api/feedback/chat-1-1', { body: feedback() })
+    await request('POST', '/api/account/merge', { user: 'alice', body: { fromToken: 'token-guest1-anon' } })
+    await request('DELETE', '/api/account')
+    expect(accounts.authChecks.slice(1)).toEqual([true, true, true, true, true, true, true])
+  })
+
   it('keeps each user to their own chats', async () => {
     const { request } = setup()
     await request('PUT', '/api/chats/chat-1', { body: chat('Private question') })
@@ -129,6 +178,7 @@ describe('saved chats', () => {
     ['no messages', { ...chat('Question'), messages: [] }],
     ['too many messages', { ...chat('Question'), messages: Array.from({ length: MAX_SAVED_MESSAGES + 1 }, (_, id) => ({ id, role: 'user', content: 'Q' })) }],
     ['a bad role', { ...chat('Question'), messages: [{ id: 0, role: 'system', content: 'Q' }] }],
+    ['a bad message status', { ...chat('Question'), messages: [{ id: 0, role: 'assistant', content: 'A', status: 'error' }] }],
   ])('rejects a chat with %s', async (_, body) => {
     const { request, accounts } = setup()
 
@@ -163,8 +213,18 @@ describe('saved chats', () => {
     for (let save = 0; save < 3; save++) {
       expect((await request('PUT', '/api/chats/chat-1', { body: long(4) })).status).toBe(200)
     }
-    expect((await request('PUT', '/api/chats/chat-2', { body: chat('Second') })).status).toBe(200)
-    const limited = await request('PUT', '/api/chats/chat-3', { body: chat('Third') })
+    // Modifying one existing message counts toward the save rate limit (4 -> 5).
+    const modified: SavedChat = {
+      ...chat('Question'),
+      messages: [
+        { id: 0, role: 'user', content: 'Text' },
+        { id: 1, role: 'assistant', content: 'Edited' },
+        { id: 2, role: 'user', content: 'Text' },
+        { id: 3, role: 'assistant', content: 'Text' },
+      ],
+    }
+    expect((await request('PUT', '/api/chats/chat-1', { body: modified })).status).toBe(200)
+    const limited = await request('PUT', '/api/chats/chat-2', { body: chat('Second') })
     expect((await request('PUT', '/api/chats/chat-1', { user: 'carol', body: chat('Carol') })).status).toBe(200)
 
     expect(limited.status).toBe(429)
