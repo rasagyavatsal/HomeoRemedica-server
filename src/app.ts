@@ -213,7 +213,9 @@ export function createApp(
   })
 
   app.delete('/api/chats/:id', signedIn, chatId, async (c) => {
-    await c.var.accounts.chats.delete(c.var.userId, c.req.param('id'))
+    const id = c.req.param('id')
+    await c.var.accounts.chats.delete(c.var.userId, id)
+    await c.var.accounts.feedback.deleteForChat(c.var.userId, id)
     return c.body(null, 204)
   })
 

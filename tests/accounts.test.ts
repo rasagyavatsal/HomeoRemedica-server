@@ -85,7 +85,11 @@ describe('saved chats', () => {
       ],
     })
     const opened = await read(await request('GET', '/api/chats/chat-1'))
-    expect(opened).toEqual({ messages: chat('Arsenicum keynotes').messages, history: chat('Arsenicum keynotes').history })
+    expect(opened).toEqual({
+      messages: chat('Arsenicum keynotes').messages,
+      history: chat('Arsenicum keynotes').history,
+      updatedAt: 1_000,
+    })
 
     expect((await request('DELETE', '/api/chats/chat-1')).status).toBe(204)
     expect((await request('GET', '/api/chats/chat-1')).status).toBe(404)
@@ -121,6 +125,7 @@ describe('saved chats', () => {
 
   it.each([
     ['an unexpected field', { ...chat('Question'), secret: true }],
+    ['a blank title', { ...chat('Question'), title: '   ' }],
     ['no messages', { ...chat('Question'), messages: [] }],
     ['too many messages', { ...chat('Question'), messages: Array.from({ length: MAX_SAVED_MESSAGES + 1 }, (_, id) => ({ id, role: 'user', content: 'Q' })) }],
     ['a bad role', { ...chat('Question'), messages: [{ id: 0, role: 'system', content: 'Q' }] }],
@@ -211,6 +216,19 @@ describe('feedback', () => {
 
     expect(accounts.feedback.saved.get('alice/chat-1-1')).toEqual(feedback({ rating: 'down' }))
     expect(accounts.feedback.saved.get('bob/chat-1-1')?.rating).toBeNull()
+  })
+
+  it('deletes a chat’s feedback when the chat is deleted without touching sibling chats', async () => {
+    const { request, accounts } = setup()
+    await request('PUT', '/api/chats/chat-1', { body: chat('Case 1') })
+    await request('PUT', '/api/chats/chat-1-2', { body: chat('Case 1-2') })
+    await request('PUT', '/api/feedback/chat-1-1', { body: feedback({ rating: 'down', comment: 'Sensitive note' }) })
+    await request('PUT', '/api/feedback/chat-1-2-1', { body: feedback({ rating: 'up', comment: 'Keep me' }) })
+
+    expect((await request('DELETE', '/api/chats/chat-1')).status).toBe(204)
+
+    expect(accounts.feedback.saved.has('alice/chat-1-1')).toBe(false)
+    expect(accounts.feedback.saved.get('alice/chat-1-2-1')?.comment).toBe('Keep me')
   })
 
   it('needs a sign-in with a verified email', async () => {

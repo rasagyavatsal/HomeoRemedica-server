@@ -27,6 +27,8 @@ export interface FeedbackStore {
   put(userId: string, feedbackId: string, feedback: Feedback): Promise<void>
   /** The ratings the user saved for a chat's answers, by message id. */
   list(userId: string, chatId: string): Promise<Map<number, SavedRatings>>
+  /** Delete every rating saved for `chatId` (without touching sibling chats whose id shares a prefix). */
+  deleteForChat(userId: string, chatId: string): Promise<void>
   /** Copy every rating from `fromUserId` into `toUserId`, keeping any rating `toUserId` already has under the same id. */
   moveAll(fromUserId: string, toUserId: string): Promise<void>
 }
@@ -125,10 +127,12 @@ export class FirestoreChatStore implements ChatStore {
       chat.collection('messages').orderBy(FieldPath.documentId()).get(),
     ])
     if (!stored.exists) return null
+    const updatedAt = stored.get('updatedAt')
     return {
       messages: messages.docs.map((doc) => doc.data() as SavedMessage),
       history: stored.get('history'),
       summary: stored.get('summary'),
+      ...(typeof updatedAt === 'number' && { updatedAt }),
     }
   }
 
@@ -212,6 +216,22 @@ export class FirestoreFeedbackStore implements FeedbackStore {
       })
     }
     return ratings
+  }
+
+  async deleteForChat(userId: string, chatId: string): Promise<void> {
+    const prefix = `${chatId}-`
+    const snapshot = await this.#feedback(userId)
+      .orderBy(FieldPath.documentId())
+      .startAt(prefix)
+      .endAt(`${prefix}\uf8ff`)
+      .select()
+      .get()
+    const matching = snapshot.docs.filter((doc) => /^\d+$/.test(doc.id.slice(prefix.length)))
+    for (let i = 0; i < matching.length; i += 400) {
+      const batch = this.#db.batch()
+      for (const doc of matching.slice(i, i + 400)) batch.delete(doc.ref)
+      await batch.commit()
+    }
   }
 
   async moveAll(fromUserId: string, toUserId: string): Promise<void> {

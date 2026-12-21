@@ -63,10 +63,11 @@ class ScriptedChat implements ChatHandler {
     return { answer, corpusVersion: 'homoeolm-1', model: 'scripted', sources: SOURCES, ...(compacted && { compacted }) }
   }
 
-  async compact({ history }: CompactRequest, { signal }: { signal?: AbortSignal } = {}): Promise<CompactResponse> {
+  async compact({ history, summary }: CompactRequest, { signal }: { signal?: AbortSignal } = {}): Promise<CompactResponse> {
     await sleep(50, undefined, { signal })
     const questions = history.slice(0, -2).filter((turn) => turn.role === 'user')
-    return { summary: `${SUMMARY_PREFIX} ${questions.map((turn) => turn.content).join(' ')}`, history: history.slice(-2) }
+    const added = `${SUMMARY_PREFIX} ${questions.map((turn) => turn.content).join(' ')}`.trim()
+    return { summary: summary ? `${summary} ${added}`.trim() : added, history: history.slice(-2) }
   }
 }
 

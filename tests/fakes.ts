@@ -71,7 +71,7 @@ export class MemoryChatStore implements ChatStore {
 
   async get(userId: string, chatId: string): Promise<SavedConversation | null> {
     const chat = this.#chats(userId).get(chatId)
-    return chat ? { messages: chat.messages, history: chat.history, summary: chat.summary } : null
+    return chat ? { messages: chat.messages, history: chat.history, summary: chat.summary, updatedAt: chat.updatedAt } : null
   }
 
   async put(userId: string, chatId: string, chat: SavedChat): Promise<number> {
@@ -117,6 +117,14 @@ export class MemoryFeedbackStore implements FeedbackStore {
       if (key.startsWith(prefix) && /^\d+$/.test(messageId)) ratings.set(Number(messageId), feedback)
     }
     return ratings
+  }
+
+  async deleteForChat(userId: string, chatId: string) {
+    if (this.failure) throw this.failure
+    const prefix = `${userId}/${chatId}-`
+    for (const key of [...this.saved.keys()]) {
+      if (key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length))) this.saved.delete(key)
+    }
   }
 
   async moveAll(fromUserId: string, toUserId: string) {

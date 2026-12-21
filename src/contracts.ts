@@ -177,7 +177,12 @@ export const SavedMessageSchema = z.strictObject({
 /** `PUT /api/chats/:id`: the whole chat, as the client shows it. */
 export const SavedChatSchema = z.strictObject(
   {
-    title: z.string().min(1).max(MAX_CHAT_TITLE_CHARS),
+    title: z
+      .string()
+      .min(1)
+      .max(MAX_CHAT_TITLE_CHARS)
+      .refine((value) => value.trim() !== '', { error: 'title must not be blank' })
+      .transform((value) => value.trim()),
     updatedAt: z.number().int().nonnegative(),
     messages: z
       .array(SavedMessageSchema)
@@ -209,6 +214,7 @@ export interface SavedConversation {
   messages: SavedMessage[]
   history: ChatTurn[]
   summary?: string
+  updatedAt?: number
 }
 
 const RatingSchema = z.enum(['up', 'down'])
