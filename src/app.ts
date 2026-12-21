@@ -8,7 +8,7 @@ import { streamSSE } from 'hono/streaming'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { z } from 'zod'
 
-import { BOOKS, CorpusError } from './qdrant.ts'
+import { BOOKS } from './books.ts'
 import type { Accounts } from './accounts.ts'
 import { type Settings, buildService, loadAccounts, loadSettings } from './runtime.ts'
 import {
@@ -308,7 +308,7 @@ export function createApp(
       }
     }
 
-    // Browsers ask for a stream: `sources`, then `text` pieces, then `done` or `error`.
+    // Clients ask for a stream: `progress`, `sources`, then `text` pieces, then `done` or `error`.
     if (c.req.header('Accept')?.includes('text/event-stream')) {
       return streamSSE(c, async (stream) => {
         const controller = new AbortController()
@@ -317,8 +317,16 @@ export function createApp(
         const send = (event: string, data: unknown) => {
           writes = writes.then(() => stream.writeSSE({ event, data: JSON.stringify(data) }))
         }
+        // Keep proxies and client sockets alive across scale-to-zero GPU wakeups or deep retrieval.
+        const keepalive = setInterval(() => {
+          writes = writes.then(async () => {
+            await stream.write(': keepalive\n\n')
+          })
+        }, 15_000)
+        keepalive.unref?.()
         try {
           const response = await service.chat(request, {
+            onProgress: (stage) => send('progress', { stage }),
             onSources: (sources) => send('sources', sources),
             onText: (text) => send('text', { text }),
             signal: controller.signal,
@@ -326,6 +334,8 @@ export function createApp(
           send('done', complete(response))
         } catch (error) {
           send('error', { detail: chatFailure(error).detail })
+        } finally {
+          clearInterval(keepalive)
         }
         // A closed connection rejects the remaining writes; there is no one left to tell.
         await writes.catch(() => {})
@@ -403,22 +413,12 @@ function failureKind(error: unknown): FailureKind {
 }
 
 function setupFailure(c: Context, error: unknown, logMessage: string) {
-  if (error instanceof CorpusError) {
-    return c.json(
-      {
-        detail:
-          'The production corpus is unavailable. Check QDRANT_URL, QDRANT_API_KEY and the ' +
-          'book collections in Qdrant, then restart the API.',
-      },
-      503,
-    )
-  }
   if (error instanceof ConfigurationError) {
     return c.json(
       {
         detail:
-          'The production chat is not configured. Check OPENROUTER_API_KEY, QDRANT_URL ' +
-          'and the RAG_ settings in .env, then restart the API.',
+          'The production chat is not configured. Check OPENROUTER_API_KEY, MEMO_MEMORY_URL ' +
+          'and the MEMO_ settings in .env, then restart the API.',
       },
       503,
     )

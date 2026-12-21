@@ -1,12 +1,8 @@
-
 import { describe, expect, it, vi } from 'vitest'
 
 import { type AppDependencies, type ChatHandler, createApp, productionDependencies } from '../src/app.ts'
-import { BOOKS, CorpusError } from '../src/qdrant.ts'
-import { RateLimiter } from '../src/rate-limit.ts'
-import type { Settings } from '../src/runtime.ts'
+import { BOOKS } from '../src/books.ts'
 import type {
-  BookSummary,
   ChatOptions,
   ChatRequest,
   ChatResponse,
@@ -14,40 +10,31 @@ import type {
   CompactResponse,
 } from '../src/contracts.ts'
 import { ConfigurationError, ProviderError, ProviderTimeoutError, TokenExhaustionError } from '../src/errors.ts'
+import { RateLimiter } from '../src/rate-limit.ts'
+import type { Settings } from '../src/runtime.ts'
 
-const BOOK: BookSummary = { bookId: 'kent_lectures', title: "Kent's Lectures", author: 'Kent' }
 const INTERNAL = 'Something went wrong while preparing the answer. Please try again.'
 
 class StubService implements ChatHandler {
   readonly requests: ChatRequest[] = []
   readonly compactions: CompactRequest[] = []
   failure: unknown = null
-  answer = 'Historical reference only. Kent describes irritability [1].'
-  /** What `chat` condensed the request's context into, if it did. */
+  answer = "Historical reference only. Kent's Repertory lists irritability under Nux vomica."
   compacted: CompactResponse | undefined
 
-  async chat(request: ChatRequest, { onSources, onText }: ChatOptions = {}): Promise<ChatResponse> {
+  async chat(request: ChatRequest, { onProgress, onSources, onText }: ChatOptions = {}): Promise<ChatResponse> {
     this.requests.push(request)
     if (this.failure !== null) throw this.failure
     const response: ChatResponse = {
       answer: this.answer,
-      corpusVersion: 'local-v1',
-      model: 'test-model',
-      sources: [
-        {
-          id: 'local-v1/kent_lectures/chunk-1',
-          bookId: BOOK.bookId,
-          bookTitle: BOOK.title,
-          author: BOOK.author,
-          remedyName: 'NUX VOMICA',
-          sectionTitle: 'MIND',
-          passageIndexes: [1],
-          text: 'A passage.',
-        },
-      ],
+      corpusVersion: 'homoeolm-1',
+      model: 'google/gemma-4-26b-a4b-it',
+      sources: [],
       ...(this.compacted && { compacted: this.compacted }),
     }
+    onProgress?.('Grounding query…')
     onSources?.(response.sources)
+    onProgress?.('Synthesizing answer…')
     for (const word of this.answer.split(/(?<= )/)) onText?.(word)
     return response
   }
@@ -93,14 +80,13 @@ function setup(
 async function events(response: Response): Promise<[string, any][]> {
   return (await response.text())
     .split('\n\n')
-    .filter(Boolean)
+    .filter((block) => block && !block.startsWith(':'))
     .map((block) => {
       const field = (name: string) => block.match(new RegExp(`^${name}: ?(.*)$`, 'm'))?.[1] ?? ''
       return [field('event'), JSON.parse(field('data'))]
     })
 }
 
-// Response bodies are JSON shapes the assertions inspect directly.
 const read = (response: Response): Promise<any> => response.json()
 
 function quiet() {
@@ -116,63 +102,54 @@ it('health needs neither corpus nor provider configuration', async () => {
   expect(await read(response)).toEqual({ status: 'ok' })
 })
 
-it('books uses only the local catalog', async () => {
+it('books returns the five HomoeoLM-1 texts without initializing providers', async () => {
   const { app } = setup({ getService: unexpected('listing books must not construct chat providers') })
 
   const response = await app.request('/api/books')
 
   expect(response.status).toBe(200)
   expect(await read(response)).toEqual({ books: BOOKS })
+  expect(BOOKS).toHaveLength(5)
 })
 
-it('forwards history and returns citations', async () => {
+it('forwards history and mode and returns no passage sources', async () => {
   const { service, post } = setup()
   const history = [
     { role: 'user', content: 'First question?' },
     { role: 'assistant', content: 'First answer.' },
   ]
 
-  const response = await post({ message: '  What about irritability?  ', history })
+  const response = await post({ message: '  What about irritability?  ', history, mode: 'deep' })
 
   expect(response.status).toBe(200)
-  expect(service.requests).toHaveLength(1)
-  const [request] = service.requests
-  expect(request).toEqual({ message: 'What about irritability?', history })
+  expect(service.requests).toEqual([{ message: 'What about irritability?', history, mode: 'deep' }])
   expect(await read(response)).toEqual({
     answer: service.answer,
-    corpusVersion: 'local-v1',
-    model: 'test-model',
+    corpusVersion: 'homoeolm-1',
+    model: 'google/gemma-4-26b-a4b-it',
     history: [...history, { role: 'user', content: 'What about irritability?' }, { role: 'assistant', content: service.answer }],
-    sources: [
-      {
-        id: 'local-v1/kent_lectures/chunk-1',
-        bookId: BOOK.bookId,
-        bookTitle: BOOK.title,
-        author: BOOK.author,
-        remedyName: 'NUX VOMICA',
-        sectionTitle: 'MIND',
-        passageIndexes: [1],
-        text: 'A passage.',
-      },
-    ],
+    sources: [],
   })
 })
 
 describe('streamed chat', () => {
-  it('sends sources, answer text, then the completed response', async () => {
+  it('sends progress, empty sources, answer text, then the completed response', async () => {
     const { service, postStream } = setup()
-    service.answer = 'Kent describes irritability [1].'
+    service.answer = 'Kent lists irritability.'
 
     const response = await postStream({ message: 'What about irritability?' })
 
     expect(response.status).toBe(200)
     expect(response.headers.get('Content-Type')).toContain('text/event-stream')
     const received = await events(response)
-    expect(received.map(([event]) => event)).toEqual(['sources', 'text', 'text', 'text', 'text', 'done'])
-    expect(received[0]![1][0].id).toBe('local-v1/kent_lectures/chunk-1')
-    expect(received.slice(1, -1).map(([, data]) => data.text).join('')).toBe(service.answer)
+    expect(received.map(([event]) => event)).toEqual(['progress', 'sources', 'progress', 'text', 'text', 'text', 'done'])
+    expect(received[0]![1]).toEqual({ stage: 'Grounding query…' })
+    expect(received[1]![1]).toEqual([])
+    expect(received[2]![1]).toEqual({ stage: 'Synthesizing answer…' })
+    expect(received.slice(3, -1).map(([, data]) => data.text).join('')).toBe(service.answer)
     const done = received.at(-1)![1]
     expect(done.answer).toBe(service.answer)
+    expect(done.sources).toEqual([])
     expect(done.history).toEqual([
       { role: 'user', content: 'What about irritability?' },
       { role: 'assistant', content: service.answer },
@@ -210,14 +187,17 @@ describe('streamed chat', () => {
   })
 })
 
-it('starts a new conversation with an empty history', async () => {
+it('starts a new conversation with an empty history and defaults mode to fast', async () => {
   const { service, post } = setup()
 
   const first = await post({ message: 'First question?' })
   const second = await post({ message: 'After clearing?', history: [] })
 
   expect([first.status, second.status]).toEqual([200, 200])
-  expect(service.requests.map((request) => request.history)).toEqual([[], []])
+  expect(service.requests.map((request) => [request.history, request.mode])).toEqual([
+    [[], 'fast'],
+    [[], 'fast'],
+  ])
   expect((await read(second)).history[0].content).toBe('After clearing?')
 })
 
@@ -267,7 +247,6 @@ it('counts a compacted chat’s summary against the history limit', async () => 
 
   expect(response.status).toBe(200)
   expect(service.requests[0]?.summary).toBe(summary)
-  // Without the summary the new exchange would fit beside all three turns.
   expect((await read(response)).history).toEqual([
     ...history.slice(1),
     { role: 'user', content: 'New question?' },
@@ -278,9 +257,9 @@ it('counts a compacted chat’s summary against the history limit', async () => 
 describe('compaction', () => {
   const history = [
     { role: 'user' as const, content: 'Tell me about Nux vomica.' },
-    { role: 'assistant' as const, content: 'Nux vomica suits irritable patients [1].' },
+    { role: 'assistant' as const, content: 'Nux vomica suits irritable patients.' },
     { role: 'user' as const, content: 'What about Sepia?' },
-    { role: 'assistant' as const, content: 'Sepia is indifferent to loved ones [2].' },
+    { role: 'assistant' as const, content: 'Sepia is indifferent to loved ones.' },
   ]
 
   it('answers a condensed chat with its new summary and the history after it', async () => {
@@ -304,6 +283,7 @@ describe('compaction', () => {
     expect((await read(await post({ message: 'New question?', history, summary: 'Earlier summary.' }))).summary).toBe('Earlier summary.')
     expect(await read(await post({ message: 'New question?', history }))).not.toHaveProperty('summary')
   })
+
   const compact = (app: ReturnType<typeof setup>['app'], body: unknown, headers: Record<string, string> = {}) =>
     app.request('/api/chat/compact', {
       method: 'POST',
@@ -363,7 +343,7 @@ it('ignores the symptoms and diseases older Android builds send', async () => {
   const response = await post({ message: 'question', symptoms: ['thirst'], diseases: ['fever'] })
 
   expect(response.status).toBe(200)
-  expect(service.requests).toEqual([{ message: 'question', history: [] }])
+  expect(service.requests).toEqual([{ message: 'question', history: [], mode: 'fast' }])
 })
 
 describe('invalid requests are rejected before chat', () => {
@@ -372,7 +352,8 @@ describe('invalid requests are rejected before chat', () => {
     { message: 'a'.repeat(4_001) },
     { message: 42 },
     {},
-    { message: 'question', bookIds: [BOOK.bookId] },
+    { message: 'question', mode: 'turbo' },
+    { message: 'question', bookIds: ['kent_repertory'] },
     { message: 'question', history: [{ role: 'system', content: 'hidden' }] },
     { message: 'question', history: Array(21).fill({ role: 'user', content: 'a' }) },
     { message: 'question', history: Array(5).fill({ role: 'user', content: 'a'.repeat(4_000) }) },
@@ -410,7 +391,6 @@ it.each<[Error, number, string]>([
   [new DOMException('private-secret', 'TimeoutError'), 504, 'The request took too long. Please try again.'],
   [new ProviderError('private-secret'), 502, 'HomeoRemedica could not answer just now. Please try again shortly.'],
   [new TokenExhaustionError(), 502, 'The answer was too long to finish. Try asking about fewer things at once.'],
-  [new CorpusError('private-secret'), 500, INTERNAL],
 ])('%s failures have friendly details', async (failure, status, detail) => {
   quiet()
   const { service, post } = setup()
@@ -436,26 +416,10 @@ it.each([new Error('private-secret'), new RangeError('private-secret')])(
   },
 )
 
-it('unavailable corpus has a safe, actionable detail', async () => {
-  const { post } = setup({
-    getService: async () => {
-      throw new CorpusError('could not reach Qdrant at /private/secret/path')
-    },
-  })
-
-  const response = await post({ message: 'question' })
-
-  expect(response.status).toBe(503)
-  const { detail } = await read(response)
-  expect(detail.toLowerCase()).toContain('corpus')
-  expect(detail).toContain('QDRANT_URL')
-  expect(detail).not.toContain('/private/secret/path')
-})
-
 it('missing provider configuration has a safe setup detail', async () => {
   const { post } = setup({
     getService: async () => {
-      throw new ConfigurationError('OPENROUTER_API_KEY is required; private-secret')
+      throw new ConfigurationError('MEMO_MEMORY_URL is required; private-secret')
     },
   })
 
@@ -464,6 +428,7 @@ it('missing provider configuration has a safe setup detail', async () => {
   expect(response.status).toBe(503)
   const { detail } = await read(response)
   expect(detail).toContain('OPENROUTER_API_KEY')
+  expect(detail).toContain('MEMO_MEMORY_URL')
   expect(detail).not.toContain('private-secret')
 })
 
@@ -588,11 +553,13 @@ describe('web origins', () => {
 
 describe('production dependencies', () => {
   const settings: Settings = {
-    qdrantUrl: 'https://qdrant.example',
-    qdrantApiKey: undefined,
-    model: 'catalog-model',
-    maxOutputTokens: 4_096,
-    openrouterApiKey: undefined,
+    openrouterApiKey: 'openrouter-key',
+    executiveModel: 'google/gemma-4-26b-a4b-it',
+    memoryUrl: 'https://memory.example/v1',
+    memoryApiKey: 'memory-key',
+    memoryModel: 'gemma-3-1b-it',
+    maxOutputTokens: 8_192,
+    budget: false,
     firebaseProjectId: undefined,
     firebaseApiKey: undefined,
     firebaseAuthDomain: undefined,
@@ -614,10 +581,13 @@ describe('production dependencies', () => {
 
   it('retries a failed service build on the next request', async () => {
     const stub = new StubService()
-    const build = vi.fn<() => Promise<ChatHandler>>().mockRejectedValueOnce(new CorpusError('down')).mockResolvedValue(stub)
+    const build = vi
+      .fn<() => Promise<ChatHandler>>()
+      .mockRejectedValueOnce(new ConfigurationError('missing'))
+      .mockResolvedValue(stub)
     const dependencies = productionDependencies({ settings: () => settings, build })
 
-    await expect(dependencies.getService()).rejects.toThrow(CorpusError)
+    await expect(dependencies.getService()).rejects.toThrow(ConfigurationError)
     expect(await dependencies.getService()).toBe(stub)
     expect(build).toHaveBeenCalledTimes(2)
   })
