@@ -15,6 +15,13 @@ export class ConfigurationError extends Error {
 /** An external provider failed or returned an unusable response. */
 export class ProviderError extends Error {
   override name = 'ProviderError'
+  readonly retryable: boolean
+
+  constructor(message: string, options: ErrorOptions & { retryable?: boolean } = {}) {
+    const { retryable = true, ...errorOptions } = options
+    super(message, errorOptions)
+    this.retryable = retryable
+  }
 }
 
 /** An external provider did not answer in time. */
@@ -34,4 +41,8 @@ export class TokenExhaustionError extends Error {
 export function isTimeout(error: unknown): boolean {
   // fetch rejects with a DOMException named TimeoutError when AbortSignal.timeout fires.
   return error instanceof ProviderTimeoutError || (error instanceof Error && error.name === 'TimeoutError')
+}
+
+export function isAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
 }

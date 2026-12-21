@@ -38,6 +38,7 @@ import {
   type FailureKind,
   ProviderError,
   TokenExhaustionError,
+  isAbort,
   isTimeout,
 } from './errors.ts'
 
@@ -312,18 +313,22 @@ export function createApp(
     if (c.req.header('Accept')?.includes('text/event-stream')) {
       return streamSSE(c, async (stream) => {
         const controller = new AbortController()
-        stream.onAbort(() => controller.abort())
         let writes = Promise.resolve()
         const send = (event: string, data: unknown) => {
           writes = writes.then(() => stream.writeSSE({ event, data: JSON.stringify(data) }))
         }
         // Keep proxies and client sockets alive across scale-to-zero GPU wakeups or deep retrieval.
         const keepalive = setInterval(() => {
+          if (controller.signal.aborted) return
           writes = writes.then(async () => {
-            await stream.write(': keepalive\n\n')
-          })
+            if (!controller.signal.aborted) await stream.write(': keepalive\n\n')
+          }).catch(() => {})
         }, 15_000)
         keepalive.unref?.()
+        stream.onAbort(() => {
+          clearInterval(keepalive)
+          controller.abort()
+        })
         try {
           const response = await service.chat(request, {
             onProgress: (stage) => send('progress', { stage }),
@@ -331,9 +336,11 @@ export function createApp(
             onText: (text) => send('text', { text }),
             signal: controller.signal,
           })
-          send('done', complete(response))
+          if (!controller.signal.aborted) send('done', complete(response))
         } catch (error) {
-          send('error', { detail: chatFailure(error).detail })
+          if (!controller.signal.aborted && !isAbort(error)) {
+            send('error', { detail: chatFailure(error).detail })
+          }
         } finally {
           clearInterval(keepalive)
         }
@@ -345,6 +352,7 @@ export function createApp(
     try {
       return c.json(complete(await service.chat(request, { signal: c.req.raw.signal })))
     } catch (error) {
+      if (c.req.raw.signal.aborted || isAbort(error)) return c.body(null, 499 as ContentfulStatusCode)
       const { detail, status } = chatFailure(error)
       return c.json({ detail }, status)
     }
@@ -364,6 +372,7 @@ export function createApp(
     try {
       return c.json(await service.compact(request, { signal: c.req.raw.signal }))
     } catch (error) {
+      if (c.req.raw.signal.aborted || isAbort(error)) return c.body(null, 499 as ContentfulStatusCode)
       const { detail, status } = chatFailure(error)
       return c.json({ detail }, status)
     }

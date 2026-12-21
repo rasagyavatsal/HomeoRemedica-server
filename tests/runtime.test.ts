@@ -77,9 +77,10 @@ describe('settings', () => {
     expect(() => loadSettings({ MEMO_MAX_OUTPUT_TOKENS: value }, directory)).toThrow(ConfigurationError)
   })
 
-  it('requires MEMO_MEMORY_URL and OPENROUTER_API_KEY to build the service', async () => {
+  it('requires a valid http or https MEMO_MEMORY_URL and OPENROUTER_API_KEY to build the service', async () => {
     await expect(buildService(loadSettings({ OPENROUTER_API_KEY: 'k' }, directory))).rejects.toThrow(/MEMO_MEMORY_URL/)
     await expect(buildService(loadSettings({ MEMO_MEMORY_URL: 'ftp://invalid' }, directory))).rejects.toThrow(/http or https/)
+    await expect(buildService(loadSettings({ MEMO_MEMORY_URL: 'http://' }, directory))).rejects.toThrow(/http or https/)
     await expect(buildService(loadSettings({ MEMO_MEMORY_URL: 'https://memo.example/v1' }, directory))).rejects.toThrow(
       /OPENROUTER_API_KEY/,
     )
@@ -199,6 +200,36 @@ describe('OpenAI chat client', () => {
     expect(error).toBeInstanceOf(ProviderError)
     expect(String(error)).toMatch(/status 502/)
     expect(String(error)).not.toContain('provider secret response')
+  })
+
+  it.each([400, 401, 403, 404])('fails immediately without retrying HTTP %s', async (status) => {
+    const chatFetch = fakeFetch(new Response('bad', { status }))
+    await expect(client(chatFetch, { maxAttempts: 3 }).chat([{ role: 'user', content: 'prompt' }])).rejects.toThrow(
+      `status ${status}`,
+    )
+    expect(chatFetch.calls).toHaveLength(1)
+
+    const streamFetch = fakeFetch(new Response('bad', { status }))
+    await expect(client(streamFetch, { maxAttempts: 3 }).chatStream([{ role: 'user', content: 'prompt' }])).rejects.toThrow(
+      `status ${status}`,
+    )
+    expect(streamFetch.calls).toHaveLength(1)
+  })
+
+  it('aborts promptly without converting client abort to ProviderError', async () => {
+    const controller = new AbortController()
+    const fetch: Fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      })
+    setTimeout(() => controller.abort(), 15)
+
+    const error = await client(fetch, { maxAttempts: 3 })
+      .chat([{ role: 'user', content: 'prompt' }], { signal: controller.signal })
+      .catch((err: unknown) => err)
+
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).name).toBe('AbortError')
   })
 
   const trickle = (chunks: string[], everyMs: number, close = true): Fetch => async (_url, init) => {

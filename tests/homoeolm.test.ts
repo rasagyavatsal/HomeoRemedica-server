@@ -73,6 +73,8 @@ describe('books and text helpers', () => {
   it('parses fenced and prose-wrapped JSON', () => {
     expect(extractJson('```json\n{"a": 1}\n```')).toEqual({ a: 1 })
     expect(extractJson('Result: {"b": [2, 3]} done')).toEqual({ b: [2, 3] })
+    expect(extractJson('Note {x}: {"answer": "ok"}')).toEqual({ answer: 'ok' })
+    expect(extractJson('{"answer": "ok"} trailing {note}')).toEqual({ answer: 'ok' })
     expect(() => extractJson('not json at all')).toThrow()
   })
 
@@ -314,5 +316,45 @@ describe('MemoExecutiveEngine', () => {
     ])
     expect(result.trace.rounds.map((round) => round.phase)).toEqual(['grounding', 'entity_pinning', 'answer_seeking'])
     expect(result.candidateRemedies).toEqual(['Nux vomica'])
+  })
+
+  it('aborts promptly while waiting for warmup and skips repeat warmup inside TTL', async () => {
+    let warmCalls = 0
+    const em = new ScriptedModel('google/gemma-4-26b-a4b-it', {
+      json: [
+        { query_type: 'single_symptom', grounding_questions: [{ question: 'q1' }] },
+        { query_type: 'single_symptom', grounding_questions: [{ question: 'q2' }] },
+      ],
+      text: ['First.', 'Second.'],
+    })
+    const mem = new ScriptedModel('gemma-3-1b-it', { text: ["I don't know.", "I don't know."] })
+    const engine = new MemoExecutiveEngine(em, mem, {
+      warmup: async () => {
+        warmCalls++
+        return true
+      },
+      warmupTtlMs: 60_000,
+    })
+
+    await engine.answer('first', createSessionState(), { mode: 'fast', onToken: () => {} })
+    await engine.answer('second', createSessionState(), { mode: 'fast', onToken: () => {} })
+    expect(warmCalls).toBe(1)
+
+    const controller = new AbortController()
+    const slowEngine = new MemoExecutiveEngine(
+      new ScriptedModel('google/gemma-4-26b-a4b-it', {
+        json: [{ query_type: 'single_symptom', grounding_questions: [{ question: 'q' }] }],
+      }),
+      new ScriptedModel('gemma-3-1b-it', { text: [] }),
+      {
+        warmup: () => new Promise<boolean>(() => {}),
+      },
+    )
+    const started = Date.now()
+    setTimeout(() => controller.abort(), 20)
+    await expect(
+      slowEngine.answer('cough', createSessionState(), { mode: 'fast', signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(Date.now() - started).toBeLessThan(1_000)
   })
 })

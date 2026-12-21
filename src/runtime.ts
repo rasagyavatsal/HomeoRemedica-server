@@ -87,7 +87,13 @@ export async function buildService(settings: Settings): Promise<ChatService> {
   if (!settings.memoryUrl) {
     throw new ConfigurationError('a Memory Model URL is required; set MEMO_MEMORY_URL in the environment or .env')
   }
-  if (!/^https?:\/\//i.test(settings.memoryUrl)) {
+  let parsedMemoryUrl: URL
+  try {
+    parsedMemoryUrl = new URL(settings.memoryUrl)
+  } catch {
+    throw new ConfigurationError('MEMO_MEMORY_URL must be an http or https URL')
+  }
+  if ((parsedMemoryUrl.protocol !== 'http:' && parsedMemoryUrl.protocol !== 'https:') || !parsedMemoryUrl.hostname) {
     throw new ConfigurationError('MEMO_MEMORY_URL must be an http or https URL')
   }
   const emClient = new OpenAIChatClient({
@@ -109,7 +115,7 @@ export async function buildService(settings: Settings): Promise<ChatService> {
   })
   const engine = new MemoExecutiveEngine(emClient, memClient, {
     emMaxTokens: settings.maxOutputTokens,
-    warmup: () => pingHealth(settings.memoryUrl!),
+    warmup: (signal) => pingHealth(settings.memoryUrl!, { signal }),
   })
   return new ChatService({ engine })
 }

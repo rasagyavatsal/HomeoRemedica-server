@@ -2,7 +2,7 @@
 
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import { ConfigurationError, ProviderError, ProviderTimeoutError, TokenExhaustionError, isTimeout } from './errors.ts'
+import { ConfigurationError, ProviderError, ProviderTimeoutError, TokenExhaustionError, isAbort, isTimeout } from './errors.ts'
 import { type Fetch, RETRYABLE_STATUS_CODES, idleTimeout, isRecord, readEvents, readJson, send } from './http.ts'
 
 export const DEFAULT_OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
@@ -54,9 +54,9 @@ export function extractJson(content: string): unknown {
     ['{', '}'],
     ['[', ']'],
   ] as const) {
-    const start = text.indexOf(open)
-    const end = text.lastIndexOf(close)
-    if (start !== -1 && end > start) {
+    for (let start = text.indexOf(open); start !== -1; start = text.indexOf(open, start + 1)) {
+      const end = findMatchingClose(text, start, open, close)
+      if (end === -1) continue
       try {
         return JSON.parse(text.slice(start, end + 1))
       } catch {
@@ -65,6 +65,25 @@ export function extractJson(content: string): unknown {
     }
   }
   throw new ValueParseError('Could not parse JSON from completion')
+}
+
+function findMatchingClose(text: string, start: number, open: string, close: string): number {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]!
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === open) depth++
+    else if (ch === close && --depth === 0) return i
+  }
+  return -1
 }
 
 class ValueParseError extends Error {
@@ -175,7 +194,7 @@ export class OpenAIChatClient implements ModelClient {
     const signal = options.signal
     let lastError: unknown
     for (let attempt = 0; attempt < this.#maxAttempts; attempt++) {
-      if (signal?.aborted) throw new ProviderError(`${this.#label} request aborted`)
+      if (signal?.aborted) throw new DOMException(`${this.#label} request aborted`, 'AbortError')
       try {
         const response = await send(
           this.#fetch,
@@ -188,7 +207,7 @@ export class OpenAIChatClient implements ModelClient {
           const error =
             response.status === 408 || response.status === 504
               ? new ProviderTimeoutError(`${this.#label} request timed out`)
-              : new ProviderError(`${this.#label} request failed with status ${response.status}`)
+              : new ProviderError(`${this.#label} request failed with status ${response.status}`, { retryable })
           if (!retryable || attempt + 1 >= this.#maxAttempts) throw error
           lastError = error
         } else {
@@ -206,9 +225,10 @@ export class OpenAIChatClient implements ModelClient {
           return content
         }
       } catch (error) {
-        if (signal?.aborted) throw error instanceof Error ? error : new ProviderError(`${this.#label} request aborted`)
+        if (signal?.aborted || isAbort(error)) throw new DOMException(`${this.#label} request aborted`, 'AbortError')
         lastError = error
-        const retryable = error instanceof ProviderTimeoutError || error instanceof ProviderError || isTimeout(error)
+        const retryable =
+          error instanceof ProviderTimeoutError || (error instanceof ProviderError && error.retryable) || isTimeout(error)
         if (!retryable || attempt + 1 >= this.#maxAttempts) throw error
       }
       await backoffSleep(attempt, signal)
@@ -225,7 +245,7 @@ export class OpenAIChatClient implements ModelClient {
     const signal = options.signal
     let lastError: unknown
     for (let attempt = 0; attempt < this.#maxAttempts; attempt++) {
-      if (signal?.aborted) throw new ProviderError(`${this.#label} request aborted`)
+      if (signal?.aborted) throw new DOMException(`${this.#label} request aborted`, 'AbortError')
       let emitted = false
       const idle = idleTimeout(this.#idleTimeoutMs)
       const combined = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal
@@ -245,7 +265,7 @@ export class OpenAIChatClient implements ModelClient {
           const error =
             response.status === 408 || response.status === 504
               ? new ProviderTimeoutError(`${this.#label} request timed out`)
-              : new ProviderError(`${this.#label} request failed with status ${response.status}`)
+              : new ProviderError(`${this.#label} request failed with status ${response.status}`, { retryable })
           if (!retryable || attempt + 1 >= this.#maxAttempts) throw error
           lastError = error
         } else {
@@ -290,9 +310,11 @@ export class OpenAIChatClient implements ModelClient {
           return content
         }
       } catch (error) {
-        if (error instanceof TokenExhaustionError || emitted || signal?.aborted) throw error
+        if (signal?.aborted || isAbort(error)) throw new DOMException(`${this.#label} request aborted`, 'AbortError')
+        if (error instanceof TokenExhaustionError || emitted) throw error
         lastError = error
-        const retryable = error instanceof ProviderTimeoutError || error instanceof ProviderError || isTimeout(error)
+        const retryable =
+          error instanceof ProviderTimeoutError || (error instanceof ProviderError && error.retryable) || isTimeout(error)
         if (!retryable || attempt + 1 >= this.#maxAttempts) throw error
       } finally {
         idle.clear()
@@ -334,6 +356,6 @@ async function backoffSleep(attempt: number, signal?: AbortSignal): Promise<void
   try {
     await sleep(waitMs, undefined, { signal })
   } catch {
-    throw new ProviderError('request aborted')
+    throw new DOMException('request aborted', 'AbortError')
   }
 }

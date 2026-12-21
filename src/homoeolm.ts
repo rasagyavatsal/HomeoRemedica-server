@@ -640,6 +640,25 @@ export interface EngineAnswerOptions {
   signal?: AbortSignal | undefined
 }
 
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(new DOMException('request aborted', 'AbortError'))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('request aborted', 'AbortError'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 /** Orchestrates HomoeoLM-1 Grounding, Refinement (fast unified or deep 3-stage), and Final Synthesis. */
 export class MemoExecutiveEngine {
   readonly #em: ModelClient
@@ -650,7 +669,9 @@ export class MemoExecutiveEngine {
   readonly #paraphrases: number
   readonly #memMaxTokens: number
   readonly #emMaxTokens: number
-  readonly #warmup: (() => Promise<boolean>) | undefined
+  readonly #warmup: ((signal?: AbortSignal) => Promise<boolean>) | undefined
+  readonly #warmupTtlMs: number
+  #lastWarmAt = 0
 
   constructor(
     emClient: ModelClient,
@@ -663,6 +684,7 @@ export class MemoExecutiveEngine {
       memMaxTokens = DEFAULT_MEM_MAX_TOKENS,
       emMaxTokens = DEFAULT_EM_MAX_TOKENS,
       warmup,
+      warmupTtlMs = 60_000,
     }: {
       maxEntityTurns?: number
       maxAnswerTurns?: number
@@ -670,7 +692,8 @@ export class MemoExecutiveEngine {
       paraphrases?: number
       memMaxTokens?: number
       emMaxTokens?: number
-      warmup?: (() => Promise<boolean>) | undefined
+      warmup?: ((signal?: AbortSignal) => Promise<boolean>) | undefined
+      warmupTtlMs?: number
     } = {},
   ) {
     this.#em = emClient
@@ -682,6 +705,7 @@ export class MemoExecutiveEngine {
     this.#memMaxTokens = Math.max(32, memMaxTokens)
     this.#emMaxTokens = emMaxTokens
     this.#warmup = warmup
+    this.#warmupTtlMs = warmupTtlMs
   }
 
   get modelName(): string {
@@ -749,8 +773,16 @@ export class MemoExecutiveEngine {
     const conversationHistory: HistoryRound[] = []
     let roundNum = 0
 
-    // Kick off scale-to-zero Memory Model warmup alongside Stage 1 EM grounding.
-    const warming = this.#warmup?.().catch(() => false)
+    // Kick off scale-to-zero Memory Model warmup alongside Stage 1 EM grounding when cold.
+    const needsWarmup = this.#warmup && (!this.#lastWarmAt || Date.now() - this.#lastWarmAt > this.#warmupTtlMs)
+    const warming = needsWarmup
+      ? this.#warmup!(signal)
+          .then((ok) => {
+            if (ok) this.#lastWarmAt = Date.now()
+            return ok
+          })
+          .catch(() => false)
+      : undefined
 
     // Stage 1: Grounding
     notify('Grounding query…')
@@ -780,12 +812,13 @@ export class MemoExecutiveEngine {
     const groundingQs: SubQuestion[] = parsedGrounding.length ? parsedGrounding : [{ question: query, paraphrases: [] }]
 
     notify('Querying memory model…')
-    if (warming) await warming
+    if (warming) await raceWithAbort(warming, signal)
     const s1Responses = await this.#askMemBatch(groundingQs, {
       temperature: STAGE1_MEM_TEMP,
       cache: state.memCache,
       signal,
     })
+    this.#lastWarmAt = Date.now()
     conversationHistory.push({
       round: roundNum++,
       phase: 'grounding',

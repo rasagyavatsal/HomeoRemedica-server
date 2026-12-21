@@ -1,6 +1,6 @@
 /** JSON over fetch with a timeout, raising errors that never include provider responses. */
 
-import { ProviderError, ProviderTimeoutError, isTimeout } from './errors.ts'
+import { ProviderError, ProviderTimeoutError, isAbort, isTimeout } from './errors.ts'
 
 export type Fetch = typeof fetch
 
@@ -22,8 +22,9 @@ export async function send(
   try {
     return await fetchImpl(url, { ...init, signal: signal ? AbortSignal.any([timeout, signal]) : timeout })
   } catch (error) {
-    if (isTimeout(error)) throw new ProviderTimeoutError(`${label} request timed out`)
-    throw new ProviderError(`${label} request failed`)
+    if (isTimeout(error)) throw new ProviderTimeoutError(`${label} request timed out`, { cause: error })
+    if (isAbort(error) || signal?.aborted) throw new DOMException(`${label} request aborted`, 'AbortError')
+    throw new ProviderError(`${label} request failed`, { cause: error })
   }
 }
 
@@ -31,8 +32,9 @@ export async function readJson(response: Response, label: string): Promise<unkno
   try {
     return await response.json()
   } catch (error) {
-    if (isTimeout(error)) throw new ProviderTimeoutError(`${label} request timed out`)
-    throw new ProviderError(`${label} returned an invalid JSON response`)
+    if (isTimeout(error)) throw new ProviderTimeoutError(`${label} request timed out`, { cause: error })
+    if (isAbort(error)) throw new DOMException(`${label} request aborted`, 'AbortError')
+    throw new ProviderError(`${label} returned an invalid JSON response`, { cause: error })
   }
 }
 
@@ -62,8 +64,9 @@ export async function* readEvents(response: Response, label: string, { onData }:
       try {
         chunk = await reader.read()
       } catch (error) {
-        if (isTimeout(error)) throw new ProviderTimeoutError(`${label} request timed out`)
-        throw new ProviderError(`${label} stream failed`)
+        if (isTimeout(error)) throw new ProviderTimeoutError(`${label} request timed out`, { cause: error })
+        if (isAbort(error)) throw new DOMException(`${label} request aborted`, 'AbortError')
+        throw new ProviderError(`${label} stream failed`, { cause: error })
       }
       onData?.()
       const lines = (buffer + (chunk.value ?? '')).split(/\r?\n/)
