@@ -7,6 +7,13 @@
 * **corpus:** rename the source dataset to `dataset/corpus.json` and consolidate each release into
   one `corpus.sqlite` database with book-filtered retrieval.
 
+## [13.0.2](https://github.com/rasagyavatsal/homeoremedica-server/compare/v13.0.1...v13.0.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* keep internal retrieval terms out of answers and progress labels ([e1b00c3](https://github.com/rasagyavatsal/homeoremedica-server/commit/e1b00c3df2f3ccf72e2a9f50e52bb7d4c2970cd4))
+
 ## [13.0.1](https://github.com/rasagyavatsal/homeoremedica-server/compare/v13.0.0...v13.0.1) (2026-12-21)
 
 

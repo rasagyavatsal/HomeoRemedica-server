@@ -1,7 +1,7 @@
 {
   "name": "homeoremedica-server",
   "private": true,
-  "version": "13.0.1",
+  "version": "13.0.2",
   "description": "HomeoRemedica API",
   "license": "MIT",
   "type": "module",
