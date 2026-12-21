@@ -6,6 +6,7 @@ import {
   buildOpenRouterExtraBody,
   buildStage1GroundingPrompt,
   classifyQuery,
+  compactionPrompt,
   computeCandidateIdkStreaks,
   computeDeadEnds,
   createSessionState,
@@ -68,6 +69,9 @@ describe('books and text helpers', () => {
       'Arsenicum album',
       'Pulsatilla nigricans',
     ])
+    expect(detectBooksCited('A challenging, fallen case from Kentucky with generic keynotes and repertory rubrics.')).toEqual([])
+    expect(detectBooksCited("Boenninghausen's repertory lists this.")).toEqual(["Boenninghausen's Therapeutic Pocket Book"])
+    expect(extractRemediesFromText('Bryónia alba and Rhus-toxicodendron')).toEqual(['Bryonia alba', 'Rhus toxicodendron'])
   })
 
   it('parses fenced and prose-wrapped JSON', () => {
@@ -222,6 +226,7 @@ describe('MemoExecutiveEngine', () => {
       'Grounding query…',
       'Querying memory model…',
       'Refining differential & books…',
+      'Cross-checking books…',
       'Synthesizing answer…',
     ])
     expect(tokens.join('')).toBe(result.answer)
@@ -356,5 +361,64 @@ describe('MemoExecutiveEngine', () => {
       slowEngine.answer('cough', createSessionState(), { mode: 'fast', signal: controller.signal }),
     ).rejects.toMatchObject({ name: 'AbortError' })
     expect(Date.now() - started).toBeLessThan(1_000)
+  })
+
+  it('ignores null fields, string "false" confirmation, and empty fact/candidate overwrites', async () => {
+    const em = new ScriptedModel('google/gemma-4-26b-a4b-it', {
+      json: [
+        {
+          query_type: null,
+          explicit_remedies: [null, ''],
+          atomic_clues: [null, 'thirst'],
+          grounding_questions: [{ question: null }, { question: 'Valid Q?' }],
+        },
+        {
+          known_facts: [{ entity: 'Bryonia alba', book: 'Allen', fact: 'Dry cough' }],
+          candidate_entities: [{ name: 'Bryonia alba', rank: 1 }],
+          entity_confirmed: 'false',
+          decision: 'continue',
+          sub_questions: [{ question: 'Follow Q?' }],
+        },
+        {
+          known_facts: [],
+          candidate_entities: [],
+          entity_confirmed: 'false',
+          decision: 'exhaust',
+          sub_questions: [],
+        },
+        { decision: 'answer', new_facts: [{ entity: null, book: null, fact: 'Extra fact' }] },
+        { answer: null, cross_book_deductions: [null], follow_up_questions: [null] },
+      ],
+    })
+    const mem = new ScriptedModel('gemma-3-1b-it', { text: ['Fact 1.', 'Fact 2.'] })
+
+    const result = await new MemoExecutiveEngine(em, mem).answer('dry cough', createSessionState(), { mode: 'deep' })
+
+    expect(result.answer).toBe('')
+    expect(result.candidateRemedies).toEqual(['Bryonia alba'])
+    expect(result.trace.knownFacts).toEqual([
+      { entity: 'Bryonia alba', book: 'Allen', fact: 'Dry cough' },
+      { entity: '', book: '', fact: 'Extra fact' },
+    ])
+    expect(result.trace.accumulatedClues).toEqual(['thirst'])
+    expect(result.trace.rounds.map((r) => r.phase)).toEqual(['grounding', 'entity_pinning'])
+    expect(mem.calls).toHaveLength(2)
+  })
+
+  it('preserves summary when compactionPrompt drops older turns to fit maxChars', () => {
+    const prompt = compactionPrompt(
+      {
+        history: [
+          { role: 'user', content: 'A'.repeat(400) },
+          { role: 'assistant', content: 'B'.repeat(400) },
+          { role: 'user', content: 'LATEST_Q' },
+        ],
+        summary: 'KEEP_SUMMARY',
+      },
+      300,
+    )
+    expect(prompt).toContain('<summary>KEEP_SUMMARY</summary>')
+    expect(prompt).toContain('LATEST_Q')
+    expect(prompt).not.toContain('AAAA')
   })
 })

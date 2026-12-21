@@ -12,12 +12,12 @@ export const BOOKS: readonly BookSummary[] = [
 
 export const BOOK_TITLES: readonly string[] = BOOKS.map((book) => book.title)
 
-const BOOK_PATTERNS: readonly (readonly [string, readonly string[]])[] = [
-  ["Allen's Keynotes and Characteristics", ['allen', 'keynotes']],
-  ["Boenninghausen's Therapeutic Pocket Book", ['boenninghausen', 'therapeutic pocket book']],
-  ["Boericke's Pocket Manual of Homoeopathic Materia Medica", ['boericke', 'pocket manual']],
-  ["Boger's Synoptic Key of the Materia Medica", ['boger', 'synoptic key']],
-  ["Kent's Repertory of the Homoeopathic Materia Medica", ['kent', 'repertory']],
+const BOOK_PATTERNS: readonly (readonly [string, RegExp])[] = [
+  ["Allen's Keynotes and Characteristics", /\ballen(?:'s|\s+keynotes)?\b|\ballen'?s\s+keynotes\b/i],
+  ["Boenninghausen's Therapeutic Pocket Book", /\bboenninghausen\b|\btherapeutic\s+pocket\s+book\b/i],
+  ["Boericke's Pocket Manual of Homoeopathic Materia Medica", /\bboericke\b|\bboericke'?s\s+pocket\s+manual\b/i],
+  ["Boger's Synoptic Key of the Materia Medica", /\bboger\b|\bsynoptic\s+key\b/i],
+  ["Kent's Repertory of the Homoeopathic Materia Medica", /\bkent\b|\bkent'?s\s+repertory\b/i],
 ]
 
 export const CANONICAL_REMEDY_NAMES: readonly string[] = [
@@ -218,20 +218,29 @@ const CANONICAL_PATTERNS: readonly (readonly [string, RegExp])[] = CANONICAL_REM
   new RegExp(`(?<![a-z])${escapeRegex(name.toLowerCase())}(?![a-z])`),
 ])
 
+function normalizeForMatch(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/['’]/g, "'")
+    .replace(/-/g, ' ')
+}
+
 /** Identify which of the five HomoeoLM-1 books are cited in `text`. */
 export function detectBooksCited(text: string): string[] {
-  const lowered = (text || '').toLowerCase()
-  return BOOK_PATTERNS.filter(([, keys]) => keys.some((key) => lowered.includes(key))).map(([title]) => title)
+  const normalized = normalizeForMatch(text || '')
+  return BOOK_PATTERNS.filter(([, pattern]) => pattern.test(normalized)).map(([title]) => title)
 }
 
 /** Return deduplicated canonical remedies mentioned by full name in `text`. */
 export function extractRemediesFromText(text: string): string[] {
   if (!text) return []
-  const lowered = text.toLowerCase()
+  const normalized = normalizeForMatch(text)
   const found: string[] = []
   const seen = new Set<string>()
   for (const [canonical, pattern] of CANONICAL_PATTERNS) {
-    if (pattern.test(lowered) && !seen.has(canonical)) {
+    if (pattern.test(normalized) && !seen.has(canonical)) {
       seen.add(canonical)
       found.push(canonical)
     }
