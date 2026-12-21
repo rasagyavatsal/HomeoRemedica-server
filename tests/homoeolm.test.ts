@@ -90,6 +90,36 @@ describe('books and text helpers', () => {
       deductions: ['Books agree'],
       followUps: ['Is the patient chilly?'],
     })
+
+    const withMidHeading = parseStreamedSynthesis(
+      'Intro.\n\n## Cross-Book Deductions\n- Point A\n\n## Differential\nKeep this section.\n\n```md\n## Follow-Up Questions\n- Ignored\n```',
+    )
+    expect(withMidHeading).toEqual({
+      answer: 'Intro.\n\n## Differential\nKeep this section.\n\n```md\n## Follow-Up Questions\n- Ignored\n```',
+      deductions: ['Point A'],
+      followUps: [],
+    })
+  })
+
+  it('preserves streamed markdown sections in the final answer', async () => {
+    const streamedMarkdown =
+      'Bryonia is worse from motion.\n\n## Cross-Book Deductions\n- Allen and Boericke agree.\n\n## Follow-Up Questions\n- Thirsty?'
+    const em = new ScriptedModel('google/gemma-4-26b-a4b-it', {
+      json: [{ query_type: 'single_symptom', grounding_questions: [{ question: 'q' }] }],
+      text: [streamedMarkdown],
+    })
+    const mem = new ScriptedModel('gemma-3-1b-it', { text: ["I don't know."] })
+    const tokens: string[] = []
+
+    const result = await new MemoExecutiveEngine(em, mem).answer('motion', createSessionState(), {
+      mode: 'fast',
+      onToken: (chunk) => tokens.push(chunk),
+    })
+
+    expect(tokens.join('')).toBe(streamedMarkdown)
+    expect(result.answer).toBe(streamedMarkdown)
+    expect(result.crossBookDeductions).toEqual(['Allen and Boericke agree.'])
+    expect(result.followUpQuestions).toEqual(['Thirsty?'])
   })
 
   it('computes dead ends, IDK streaks, and top candidates', () => {

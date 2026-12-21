@@ -559,31 +559,64 @@ export function parseStreamedSynthesis(text: string): {
   deductions: string[]
   followUps: string[]
 } {
-  const mDed = text.match(/^#{2,3}\s+Cross-Book Deductions\s*$/im)
-  const mFu = text.match(/^#{2,3}\s+Follow-Up Questions\s*$/im)
+  const lines = text.split(/\r?\n/)
+  let fence: string | null = null
+  const headings: { line: number; level: number; kind: 'deductions' | 'followUps' | 'other' }[] = []
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/)
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!
+      if (!fence) fence = marker[0]!.repeat(marker.length)
+      else if (marker[0] === fence[0] && marker.length >= fence.length && /^\s*$/.test(line.slice(fenceMatch[0].length))) {
+        fence = null
+      }
+      continue
+    }
+    if (fence) continue
+    const heading = line.match(/^(#{1,6})\s+(.*?)\s*$/)
+    if (!heading) continue
+    const level = heading[1]!.length
+    const title = heading[2]!.toLowerCase()
+    const kind =
+      level >= 2 && level <= 3 && title === 'cross-book deductions'
+        ? 'deductions'
+        : level >= 2 && level <= 3 && title === 'follow-up questions'
+          ? 'followUps'
+          : 'other'
+    headings.push({ line: i, level, kind })
+  }
+
   const deductions: string[] = []
   const followUps: string[] = []
-  let answerEnd = text.length
+  const excludedLines = new Set<number>()
 
-  if (mDed?.index !== undefined) {
-    answerEnd = Math.min(answerEnd, mDed.index)
-    const start = mDed.index + mDed[0].length
-    const end = mFu?.index !== undefined && mFu.index > start ? mFu.index : text.length
-    for (const line of text.slice(start, end).split(/\r?\n/)) {
-      const cleaned = line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()
-      if (cleaned && !cleaned.toLowerCase().startsWith('(none')) deductions.push(cleaned)
+  for (let h = 0; h < headings.length; h++) {
+    const current = headings[h]!
+    if (current.kind === 'other') continue
+    let endLine = lines.length
+    for (let next = h + 1; next < headings.length; next++) {
+      if (headings[next]!.level <= current.level) {
+        endLine = headings[next]!.line
+        break
+      }
+    }
+    const target = current.kind === 'deductions' ? deductions : followUps
+    excludedLines.add(current.line)
+    for (let i = current.line + 1; i < endLine; i++) {
+      excludedLines.add(i)
+      const cleaned = lines[i]!.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()
+      if (cleaned && !cleaned.toLowerCase().startsWith('(none')) target.push(cleaned)
     }
   }
-  if (mFu?.index !== undefined) {
-    answerEnd = Math.min(answerEnd, mFu.index)
-    const start = mFu.index + mFu[0].length
-    const end = mDed?.index !== undefined && mDed.index > start ? mDed.index : text.length
-    for (const line of text.slice(start, end).split(/\r?\n/)) {
-      const cleaned = line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()
-      if (cleaned && !cleaned.toLowerCase().startsWith('(none')) followUps.push(cleaned)
-    }
-  }
-  return { answer: text.slice(0, answerEnd).trim(), deductions, followUps }
+
+  const answer = lines
+    .filter((_, index) => !excludedLines.has(index))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  return { answer, deductions, followUps }
 }
 
 /** Prompt that condenses a chat's earlier turns and summary into a new summary. */
@@ -915,7 +948,8 @@ export class MemoExecutiveEngine {
         onToken: options.onToken,
       })
       const parsed = parseStreamedSynthesis(rawMd)
-      answerText = parsed.answer
+      // Preserve the exact markdown streamed to the client so sections do not vanish on `done`.
+      answerText = rawMd.trim()
       deductions = parsed.deductions
       followUps = parsed.followUps
     } else {

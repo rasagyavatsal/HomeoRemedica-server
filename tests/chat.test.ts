@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { ChatRequestSchema } from '../src/contracts.ts'
+import { ChatRequestSchema, FeedbackSchema, MAX_GENERATED_ANSWER_CHARS, SavedChatSchema } from '../src/contracts.ts'
+import { advanceHistory } from '../src/conversation.ts'
 import { ProviderTimeoutError } from '../src/errors.ts'
 import type { MemoAnswer, SessionState } from '../src/homoeolm.ts'
 import { ChatService, type HomoeoLMEngine } from '../src/service.ts'
@@ -85,7 +86,7 @@ it('passes mode and fresh per-request session state and emits empty sources', as
   })
 })
 
-it('streams and truncates answers exceeding the answer character limit', async () => {
+it('streams and truncates answers within the saved-chat and feedback limits without splitting surrogates', async () => {
   const engine = new StubEngine()
   engine.pieces = ['a'.repeat(11_000), 'b'.repeat(2_000), 'c']
   let streamed = ''
@@ -97,7 +98,43 @@ it('streams and truncates answers exceeding the answer character limit', async (
   })
 
   expect(streamed).toBe(`${'a'.repeat(11_000)}${'b'.repeat(1_000)}`)
-  expect(response.answer).toBe(`${streamed}…`)
+  expect(response.answer).toHaveLength(MAX_GENERATED_ANSWER_CHARS)
+  expect(response.answer.endsWith('…')).toBe(true)
+  expect(
+    SavedChatSchema.safeParse({
+      title: 'Long answer',
+      updatedAt: 1,
+      messages: [
+        { id: 0, role: 'user', content: 'question' },
+        { id: 1, role: 'assistant', content: response.answer },
+      ],
+      history: [],
+    }).success,
+  ).toBe(true)
+  expect(
+    FeedbackSchema.safeParse({
+      question: 'question',
+      answer: response.answer,
+      rating: 'up',
+      sources: [],
+    }).success,
+  ).toBe(true)
+
+  const emojiEngine = new StubEngine()
+  emojiEngine.pieces = ['a'.repeat(11_999), '🌿', 'b'.repeat(20)]
+  let emojiStreamed = ''
+  const emojiRes = await new ChatService({ engine: emojiEngine }).chat(request({ message: 'question' }), {
+    onText: (piece) => {
+      emojiStreamed += piece
+    },
+  })
+  expect(emojiRes.answer.length).toBeLessThanOrEqual(MAX_GENERATED_ANSWER_CHARS)
+  expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(emojiRes.answer)).toBe(false)
+  expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(emojiStreamed)).toBe(false)
+})
+
+it('does not append an empty assistant turn to history', () => {
+  expect(advanceHistory([], 'question', '   ')).toEqual([{ role: 'user', content: 'question' }])
 })
 
 it('drops confirmed symptoms and diseases sent by older Android builds', () => {
