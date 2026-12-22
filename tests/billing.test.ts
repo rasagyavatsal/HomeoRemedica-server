@@ -193,10 +193,10 @@ describe('billing helpers', () => {
     const freeStatus = buildBillingStatus(null, { fastUsed: FREE_FAST_LIMIT, deepUsed: FREE_DEEP_LIMIT }, Date.now())
     const deepMsg = quotaExceededDetail('deep', freeStatus)
     const fastMsg = quotaExceededDetail('fast', freeStatus)
-    expect(deepMsg).not.toMatch(/https?:\/\/|homeoremedica\.com/i)
-    expect(fastMsg).not.toMatch(/https?:\/\/|homeoremedica\.com/i)
-    expect(deepMsg).toMatch(/visit our website/i)
-    expect(fastMsg).toMatch(/visit our website/i)
+    expect(deepMsg).not.toMatch(/https?:\/\/|\/billing/i)
+    expect(fastMsg).not.toMatch(/https?:\/\/|\/billing/i)
+    expect(deepMsg).toMatch(/visit homeoremedica\.com/i)
+    expect(fastMsg).toMatch(/visit homeoremedica\.com/i)
   })
 
   it('deduplicates webhooks and rejects stale events out of order', async () => {

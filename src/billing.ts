@@ -226,9 +226,9 @@ export function quotaExceededDetail(mode: ChatMode, status: BillingStatus): stri
     return `You've used all ${PRO_DEEP_LIMIT} Deep analyses for this billing period. Fast questions remain available.`
   }
   if (mode === 'deep') {
-    return `You've used all ${FREE_DEEP_LIMIT} free Deep analyses for this month. To upgrade to Pro, visit our website and sign in with the same account.`
+    return `You've used all ${FREE_DEEP_LIMIT} free Deep analyses for this month. To upgrade to Pro, visit homeoremedica.com and sign in with the same account.`
   }
-  return `You've used all ${FREE_FAST_LIMIT} free Fast questions for this month. To upgrade to Pro, visit our website and sign in with the same account.`
+  return `You've used all ${FREE_FAST_LIMIT} free Fast questions for this month. To upgrade to Pro, visit homeoremedica.com and sign in with the same account.`
 }
 
 function normalizeStatus(raw: unknown): SubscriptionStatus {
