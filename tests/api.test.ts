@@ -10,6 +10,7 @@ import type {
   CompactResponse,
 } from '../src/contracts.ts'
 import { ConfigurationError, ProviderError, ProviderTimeoutError, TokenExhaustionError } from '../src/errors.ts'
+import { pingHealth } from '../src/llm.ts'
 import { RateLimiter } from '../src/rate-limit.ts'
 import type { Settings } from '../src/runtime.ts'
 
@@ -637,5 +638,18 @@ describe('production dependencies', () => {
     const soft = await app.request('/api/warmup', { method: 'POST' })
     expect(soft.status).toBe(200)
     expect(await soft.json()).toEqual({ status: 'ok', warmed: false })
+  })
+
+  it('sends Authorization Bearer on pingHealth only when an apiKey is provided', async () => {
+    const headersSeen: Headers[] = []
+    const fakeFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      headersSeen.push(new Headers(init?.headers))
+      return new Response('{"status":"ok"}', { status: 200 })
+    })
+    expect(await pingHealth('https://memo.example/v1', { apiKey: 'memo-secret', fetch: fakeFetch })).toBe(true)
+    expect(await pingHealth('https://memo.example/v1', { fetch: fakeFetch })).toBe(true)
+    expect(fakeFetch).toHaveBeenCalledTimes(2)
+    expect(headersSeen[0]?.get('Authorization')).toBe('Bearer memo-secret')
+    expect(headersSeen[1]?.get('Authorization')).toBeNull()
   })
 })

@@ -536,6 +536,7 @@ describe('chat sign-in requirement', () => {
     }
 
     for (const [path, body] of [
+      ['/api/warmup', {}],
       ['/api/chat', chatBody],
       ['/api/chat/compact', compactBody],
     ] as const) {

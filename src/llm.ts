@@ -173,10 +173,11 @@ class ValueParseError extends Error {
 export async function pingHealth(
   baseUrl: string,
   {
+    apiKey,
     fetch: fetchImpl = fetch,
     timeoutMs = DEFAULT_HEALTH_TIMEOUT_MS,
     signal,
-  }: { fetch?: Fetch; timeoutMs?: number; signal?: AbortSignal | undefined } = {},
+  }: { apiKey?: string | undefined; fetch?: Fetch; timeoutMs?: number; signal?: AbortSignal | undefined } = {},
 ): Promise<boolean> {
   const trimmed = baseUrl.replace(/\/+$/, '')
   if (!trimmed) return false
@@ -185,7 +186,13 @@ export async function pingHealth(
     const response = await send(
       fetchImpl,
       healthUrl,
-      { method: 'GET', headers: { 'User-Agent': 'HomeoRemedica-HomeoLM/1.0' } },
+      {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'HomeoRemedica-HomeoLM/1.0',
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        },
+      },
       { label: 'Memory health', timeoutMs, signal },
     )
     return response.status >= 200 && response.status < 300

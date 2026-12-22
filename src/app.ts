@@ -165,16 +165,6 @@ export function createApp(
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }))
 
-  app.post('/api/warmup', async (c) => {
-    try {
-      const service = await dependencies.getService()
-      const warmed = (await service.warmup?.({ signal: c.req.raw.signal })) ?? false
-      return c.json({ status: 'ok', warmed })
-    } catch {
-      return c.json({ status: 'ok', warmed: false })
-    }
-  })
-
   app.get('/api/books', (c) => c.json({ books: BOOKS } satisfies BookCatalog))
 
   app.get('/api/config', (c) =>
@@ -454,6 +444,15 @@ export function createApp(
   })
 
   const questionLimits = limited(rateLimiter, totalRateLimiter)
+  app.post('/api/warmup', requireVerifiedForChat, async (c) => {
+    try {
+      const service = await dependencies.getService()
+      const warmed = (await service.warmup?.({ signal: c.req.raw.signal })) ?? false
+      return c.json({ status: 'ok', warmed })
+    } catch {
+      return c.json({ status: 'ok', warmed: false })
+    }
+  })
   app.post('/api/chat', requireVerifiedForChat, questionLimits)
   app.post('/api/chat/compact', requireVerifiedForChat, questionLimits)
 

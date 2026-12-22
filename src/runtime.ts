@@ -154,7 +154,7 @@ export async function buildService(settings: Settings): Promise<ChatService> {
   const engine = new MemoExecutiveEngine(emClient, memClient, {
     emMaxTokens: settings.maxOutputTokens,
     paraphrases: settings.paraphrases,
-    warmup: (signal) => pingHealth(settings.memoryUrl!, { signal }),
+    warmup: (signal) => pingHealth(settings.memoryUrl!, { apiKey: settings.memoryApiKey, signal }),
   })
   return new ChatService({
     engine,
