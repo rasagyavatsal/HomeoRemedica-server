@@ -7,6 +7,21 @@
 * **corpus:** rename the source dataset to `dataset/corpus.json` and consolidate each release into
   one `corpus.sqlite` database with book-filtered retrieval.
 
+## [13.1.0](https://github.com/rasagyavatsal/homeoremedica-server/compare/v13.0.2...v13.1.0) (2026-12-22)
+
+
+### Features
+
+* **auth:** require verified sign-in for chat whenever accounts are configured ([f9e748c](https://github.com/rasagyavatsal/homeoremedica-server/commit/f9e748c8ad3d2083dce64d814ea37505fef2356f))
+* **billing:** add Dodo Payments subscriptions, webhooks, and quotas ([7bd5af4](https://github.com/rasagyavatsal/homeoremedica-server/commit/7bd5af4afc99f2dbea9aa06250a735acdf8126b8))
+
+
+### Bug Fixes
+
+* **accounts:** reject duplicate message ids and guard concurrent guest merges ([29d3445](https://github.com/rasagyavatsal/homeoremedica-server/commit/29d344507283a0d930a96e2df2b93ad8dda15edf))
+* **billing:** close SSE abort quota bypass and harden webhook ownership ([dc769d7](https://github.com/rasagyavatsal/homeoremedica-server/commit/dc769d7ca868e31caeebd7d6370c3a1a13cbc406))
+* **billing:** ignore webhooks for unrelated products ([ba6ca67](https://github.com/rasagyavatsal/homeoremedica-server/commit/ba6ca67b4763b9cfad9e7f3022af786e691cf7a5))
+
 ## [13.0.2](https://github.com/rasagyavatsal/homeoremedica-server/compare/v13.0.1...v13.0.2) (2026-12-21)
 
 
