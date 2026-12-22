@@ -157,7 +157,7 @@ export interface ClientConfig {
 export const FREE_FAST_LIMIT = 15
 export const FREE_DEEP_LIMIT = 2
 export const PRO_DEEP_LIMIT = 60
-export const PRO_PRICE_LABEL = '₹1,000 / month'
+export const PRO_PRICE_LABEL = '₹999 / month'
 
 export type BillingPlan = 'free' | 'pro'
 

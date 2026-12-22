@@ -585,7 +585,7 @@ describe('production dependencies', () => {
     dodoProProductId: undefined,
     dodoEnvironment: 'test_mode',
     billingReturnUrl: 'https://homeoremedica.com/billing',
-    proPriceLabel: '₹1,000 / month',
+    proPriceLabel: '₹999 / month',
   }
 
   it('builds the service once, even for concurrent requests', async () => {
