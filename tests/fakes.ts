@@ -161,7 +161,14 @@ export function fakeAccounts(
       const match = idToken.match(/^token-(.+?)(?:-(unverified|anon))?$/)
       if (!match) return undefined
       const kind = match[2]
-      return { id: match[1]!, verified: !kind, anonymous: kind === 'anon' }
+      const id = match[1]!
+      return {
+        id,
+        verified: !kind,
+        anonymous: kind === 'anon',
+        email: kind === 'anon' ? null : `${id}@example.com`,
+        name: kind === 'anon' ? null : id,
+      }
     },
     async deleteUser(userId) {
       deleted.push(userId)

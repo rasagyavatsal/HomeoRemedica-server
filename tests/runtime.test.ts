@@ -45,6 +45,12 @@ describe('settings', () => {
       firebaseAuthDomain: undefined,
       webOrigins: [],
       minAndroidVersionCode: 0,
+      dodoApiKey: undefined,
+      dodoWebhookSecret: undefined,
+      dodoProProductId: undefined,
+      dodoEnvironment: 'test_mode',
+      billingReturnUrl: 'https://homeoremedica.com/billing',
+      proPriceLabel: '₹1,000 / month',
     })
   })
 

@@ -580,6 +580,12 @@ describe('production dependencies', () => {
     firebaseAuthDomain: undefined,
     webOrigins: [],
     minAndroidVersionCode: 0,
+    dodoApiKey: undefined,
+    dodoWebhookSecret: undefined,
+    dodoProProductId: undefined,
+    dodoEnvironment: 'test_mode',
+    billingReturnUrl: 'https://homeoremedica.com/billing',
+    proPriceLabel: '₹1,000 / month',
   }
 
   it('builds the service once, even for concurrent requests', async () => {
@@ -617,7 +623,7 @@ describe('production dependencies', () => {
     const dependencies = productionDependencies({ settings: () => ({ ...settings, minAndroidVersionCode: 42 }) })
     const response = await createApp({ ...dependencies, getAccounts: () => null }, { rateLimiter: null }).request('/api/config')
 
-    expect(await response.json()).toEqual({ auth: null, minAndroidVersionCode: 42 })
+    expect(await response.json()).toEqual({ auth: null, minAndroidVersionCode: 42, billingEnabled: false })
   })
 
   it('exposes POST /api/warmup and fails softly when unconfigured or failing', async () => {

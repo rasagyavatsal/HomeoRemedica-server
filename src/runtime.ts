@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { parseEnv } from 'node:util'
 
 import { type Accounts, firebaseAccounts } from './accounts.ts'
+import { type BillingService, type DodoEnvironment, firestoreBillingService } from './billing.ts'
+import { PRO_PRICE_LABEL } from './contracts.ts'
 import { ConfigurationError } from './errors.ts'
 import {
   DEFAULT_EM_MAX_TOKENS,
@@ -33,6 +35,13 @@ export interface Settings {
   webOrigins: string[]
   /** The oldest Android versionCode the API still serves; 0 serves every build. */
   minAndroidVersionCode: number
+  /** Dodo Payments configuration; billing turns on once all three required values are set alongside Firebase. */
+  dodoApiKey: string | undefined
+  dodoWebhookSecret: string | undefined
+  dodoProProductId: string | undefined
+  dodoEnvironment: DodoEnvironment
+  billingReturnUrl: string
+  proPriceLabel: string
 }
 
 /**
@@ -62,6 +71,20 @@ export function loadSettings(
     throw new ConfigurationError('MIN_ANDROID_VERSION_CODE must be an Android versionCode')
   }
   const budgetRaw = (value('MEMO_BUDGET') ?? '').toLowerCase()
+  const dodoEnvRaw = (value('DODO_ENV') ?? 'test_mode').toLowerCase()
+  if (dodoEnvRaw !== 'test_mode' && dodoEnvRaw !== 'live_mode') {
+    throw new ConfigurationError('DODO_ENV must be "test_mode" or "live_mode"')
+  }
+  const billingReturnUrl = value('BILLING_RETURN_URL') ?? 'https://homeoremedica.com/billing'
+  let parsedReturnUrl: URL
+  try {
+    parsedReturnUrl = new URL(billingReturnUrl)
+  } catch {
+    throw new ConfigurationError('BILLING_RETURN_URL must be an http or https URL')
+  }
+  if (parsedReturnUrl.protocol !== 'http:' && parsedReturnUrl.protocol !== 'https:') {
+    throw new ConfigurationError('BILLING_RETURN_URL must be an http or https URL')
+  }
   return {
     openrouterApiKey: value('OPENROUTER_API_KEY'),
     executiveModel: value('MEMO_EM_MODEL') ?? value('HOMEOLM_1_EM_MODEL') ?? DEFAULT_EXECUTIVE_MODEL,
@@ -76,6 +99,12 @@ export function loadSettings(
     firebaseAuthDomain: value('FIREBASE_AUTH_DOMAIN'),
     webOrigins: (value('WEB_ORIGINS') ?? '').split(',').map((origin) => origin.trim()).filter(Boolean),
     minAndroidVersionCode: Number(minAndroidVersionCode),
+    dodoApiKey: value('DODO_API_KEY'),
+    dodoWebhookSecret: value('DODO_WEBHOOK_SECRET'),
+    dodoProProductId: value('DODO_PRO_PRODUCT_ID'),
+    dodoEnvironment: dodoEnvRaw,
+    billingReturnUrl,
+    proPriceLabel: value('PRO_PRICE_LABEL') ?? PRO_PRICE_LABEL,
   }
 }
 
@@ -138,4 +167,18 @@ export function loadAccounts(settings: Settings): Accounts | null {
   const { firebaseProjectId: projectId, firebaseApiKey: apiKey } = settings
   if (!projectId || !apiKey) return null
   return firebaseAccounts({ apiKey, projectId, authDomain: settings.firebaseAuthDomain ?? `${projectId}.firebaseapp.com` })
+}
+
+/** Dodo Payments billing and Firestore quota tracking, or null until Firebase and Dodo settings are configured. */
+export function loadBilling(settings: Settings): BillingService | null {
+  const { firebaseProjectId: projectId, firebaseApiKey, dodoApiKey, dodoWebhookSecret, dodoProProductId } = settings
+  if (!projectId || !firebaseApiKey || !dodoApiKey || !dodoWebhookSecret || !dodoProProductId) return null
+  return firestoreBillingService(projectId, {
+    apiKey: dodoApiKey,
+    webhookSecret: dodoWebhookSecret,
+    proProductId: dodoProProductId,
+    environment: settings.dodoEnvironment,
+    returnUrl: settings.billingReturnUrl,
+    priceLabel: settings.proPriceLabel,
+  })
 }

@@ -10,7 +10,17 @@ import type { z } from 'zod'
 
 import { BOOKS } from './books.ts'
 import type { Accounts } from './accounts.ts'
-import { type Settings, buildService, loadAccounts, loadSettings } from './runtime.ts'
+import {
+  type BillingService,
+  type QuotaReservation,
+  applyDodoWebhookEvent,
+  buildBillingStatus,
+  disabledBillingStatus,
+  isProActive,
+  periodFor,
+  quotaExceededDetail,
+} from './billing.ts'
+import { type Settings, buildService, loadAccounts, loadBilling, loadSettings } from './runtime.ts'
 import {
   type BookCatalog,
   type ChatList,
@@ -20,10 +30,13 @@ import {
   type ChatResponse,
   type ChatRatings,
   type ChatSummary,
+  CheckoutRequestSchema,
+  type CheckoutResponse,
   type ClientConfig,
   type CompactRequest,
   CompactRequestSchema,
   type CompactResponse,
+  type PortalResponse,
   answerRatings,
   FeedbackSchema,
   MergeAccountRequestSchema,
@@ -52,6 +65,8 @@ export interface AppDependencies {
   getService: () => Promise<ChatHandler>
   /** Sign-in and saved chats, or null when this server has no accounts. */
   getAccounts?: () => Accounts | null
+  /** Dodo Payments billing and quota store, or null when billing is disabled. */
+  getBilling?: () => BillingService | null
   /** Origins of web pages served elsewhere that may call the API; none means same-origin only. */
   getWebOrigins?: () => readonly string[]
   /** The oldest Android versionCode the API still serves; 0 or none serves every build. */
@@ -59,7 +74,14 @@ export interface AppDependencies {
 }
 
 interface SignedIn {
-  Variables: { accounts: Accounts; userId: string; verified: boolean; anonymous: boolean }
+  Variables: {
+    accounts: Accounts
+    userId: string
+    verified: boolean
+    anonymous: boolean
+    email: string | null
+    name: string | null
+  }
 }
 
 const FAILURE_STATUS: Record<FailureKind, ContentfulStatusCode> = {
@@ -77,6 +99,8 @@ const MAX_SAVED_CHAT_BYTES = 8_000_000
 const MAX_FEEDBACK_BYTES = 64_000
 // A Firebase ID token is ~1 KB; this leaves plenty of headroom.
 const MAX_MERGE_BYTES = 16_384
+const MAX_WEBHOOK_BYTES = 262_144
+const MAX_CHECKOUT_BYTES = 1_024
 
 /** Build the chat service once; a failed build is retried on the next request. */
 export function productionDependencies({
@@ -88,9 +112,11 @@ export function productionDependencies({
 } = {}): AppDependencies {
   let service: Promise<ChatHandler> | undefined
   let accounts: Accounts | null | undefined
+  let billing: BillingService | null | undefined
   let webOrigins: readonly string[] | undefined
   return {
     getAccounts: () => (accounts ??= loadAccounts(settings())),
+    getBilling: () => (billing ??= loadBilling(settings())),
     getWebOrigins: () => (webOrigins ??= settings().webOrigins),
     getMinAndroidVersionCode: () => settings().minAndroidVersionCode,
     getService() {
@@ -155,6 +181,7 @@ export function createApp(
     c.json({
       auth: dependencies.getAccounts?.()?.config ?? null,
       minAndroidVersionCode: dependencies.getMinAndroidVersionCode?.() ?? 0,
+      billingEnabled: Boolean(dependencies.getBilling?.()),
     } satisfies ClientConfig),
   )
 
@@ -169,6 +196,8 @@ export function createApp(
       c.set('userId', user.id)
       c.set('verified', user.verified)
       c.set('anonymous', user.anonymous)
+      c.set('email', user.email ?? null)
+      c.set('name', user.name ?? null)
       await next()
     })
   const signedIn = authenticate(false)
@@ -281,10 +310,96 @@ export function createApp(
 
   // Delete the chats first, so a failure leaves an account the user can still sign in to.
   app.delete('/api/account', signedInWrite, async (c) => {
+    const billing = dependencies.getBilling?.() ?? null
+    if (billing) await billing.store.deleteCustomerLinks(c.var.userId)
     await c.var.accounts.chats.deleteAll(c.var.userId)
     await c.var.accounts.deleteUser(c.var.userId)
     return c.body(null, 204)
   })
+
+  app.get('/api/billing/status', signedIn, async (c) => {
+    if (!c.var.verified || c.var.anonymous) {
+      return c.json({ detail: 'Sign in with Google or a verified email address to view your plan.' }, 403)
+    }
+    const billing = dependencies.getBilling?.() ?? null
+    if (!billing) return c.json(disabledBillingStatus())
+    const now = Date.now()
+    const record = await billing.store.getBilling(c.var.userId)
+    const period = periodFor(record, now)
+    const usage = await billing.store.getUsage(c.var.userId, period.key)
+    return c.json(buildBillingStatus(record, usage, now, billing.config.priceLabel))
+  })
+
+  app.post(
+    '/api/billing/checkout',
+    signedInWrite,
+    bodyLimit({ maxSize: MAX_CHECKOUT_BYTES, onError: (c) => c.json({ detail: 'Request is too large.' }, 413) }),
+    async (c) => {
+      if (!c.var.verified || c.var.anonymous) {
+        return c.json({ detail: 'Sign in with Google or a verified email address to subscribe.' }, 403)
+      }
+      const billing = dependencies.getBilling?.() ?? null
+      if (!billing) return c.json({ detail: 'Billing is not enabled on this server.' }, 503)
+      const parsed = await readBody(c, CheckoutRequestSchema)
+      if (parsed instanceof Response) return parsed
+      const email = c.var.email
+      if (!email) return c.json({ detail: 'An email address is required on your account to subscribe.' }, 400)
+      const current = await billing.store.getBilling(c.var.userId)
+      if (isProActive(current, Date.now())) {
+        return c.json({ detail: 'Your account already has an active Pro subscription.' }, 409)
+      }
+      const session = await billing.dodo.createCheckout({
+        userId: c.var.userId,
+        email,
+        name: c.var.name ?? undefined,
+        productId: billing.config.proProductId,
+        returnUrl: `${billing.config.returnUrl}${billing.config.returnUrl.includes('?') ? '&' : '?'}checkout=return`,
+      })
+      return c.json({ checkoutUrl: session.checkoutUrl } satisfies CheckoutResponse)
+    },
+  )
+
+  app.post('/api/billing/portal', signedInWrite, async (c) => {
+    if (!c.var.verified || c.var.anonymous) {
+      return c.json({ detail: 'Sign in with Google or a verified email address to manage billing.' }, 403)
+    }
+    const billing = dependencies.getBilling?.() ?? null
+    if (!billing) return c.json({ detail: 'Billing is not enabled on this server.' }, 503)
+    const current = await billing.store.getBilling(c.var.userId)
+    if (!current?.customerId) {
+      return c.json({ detail: 'No billing profile exists for this account yet.' }, 404)
+    }
+    const session = await billing.dodo.createPortal(current.customerId, billing.config.returnUrl)
+    return c.json({ portalUrl: session.portalUrl } satisfies PortalResponse)
+  })
+
+  app.post(
+    '/api/webhooks/dodo',
+    bodyLimit({ maxSize: MAX_WEBHOOK_BYTES, onError: (c) => c.json({ detail: 'Webhook payload is too large.' }, 413) }),
+    async (c) => {
+      const billing = dependencies.getBilling?.() ?? null
+      if (!billing) return c.json({ detail: 'Billing is not enabled on this server.' }, 503)
+      const webhookId = c.req.header('webhook-id')?.trim() ?? ''
+      const webhookSignature = c.req.header('webhook-signature')?.trim() ?? ''
+      const webhookTimestamp = c.req.header('webhook-timestamp')?.trim() ?? ''
+      if (!webhookId || !webhookSignature || !webhookTimestamp) {
+        return c.json({ detail: 'Missing webhook signature headers.' }, 401)
+      }
+      const rawBody = await c.req.text()
+      let event
+      try {
+        event = billing.dodo.verifyWebhook(rawBody, {
+          'webhook-id': webhookId,
+          'webhook-signature': webhookSignature,
+          'webhook-timestamp': webhookTimestamp,
+        })
+      } catch {
+        return c.json({ detail: 'Invalid webhook signature.' }, 401)
+      }
+      const result = await applyDodoWebhookEvent(billing.store, event, webhookId, billing.config.proProductId)
+      return c.json({ received: true, ...result })
+    },
+  )
 
   // Check the client first, so a client over its own limit does not use up everyone's. A compaction
   // asked for by itself costs a model call too, so it counts as a question.
@@ -302,9 +417,25 @@ export function createApp(
       }
       await next()
     })
+  // When billing is active, chat and compaction require a verified signed-in account so quotas cannot be bypassed.
+  const requireVerifiedWhenBilled = createMiddleware<{ Variables: { userId?: string } }>(async (c, next) => {
+    const billing = dependencies.getBilling?.() ?? null
+    if (!billing) return next()
+    const accounts = dependencies.getAccounts?.() ?? null
+    if (!accounts) return c.json({ detail: 'Accounts are not available on this server.' }, 503)
+    const token = c.req.header('Authorization')?.match(/^Bearer (\S+)$/)?.[1]
+    const user = token ? await accounts.user(token) : undefined
+    if (!user) return c.json({ detail: 'Please sign in to ask questions.' }, 401)
+    if (!user.verified || user.anonymous) {
+      return c.json({ detail: 'Sign in with Google or a verified email address to ask questions.' }, 403)
+    }
+    c.set('userId', user.id)
+    await next()
+  })
+
   const questionLimits = limited(rateLimiter, totalRateLimiter)
-  app.post('/api/chat', questionLimits)
-  app.post('/api/chat/compact', questionLimits)
+  app.post('/api/chat', requireVerifiedWhenBilled, questionLimits)
+  app.post('/api/chat/compact', requireVerifiedWhenBilled, questionLimits)
 
   app.post('/api/chat', async (c) => {
     const request = await readBody(c, ChatRequestSchema)
@@ -315,6 +446,33 @@ export function createApp(
       service = await dependencies.getService()
     } catch (error) {
       return setupFailure(c, error, 'Failed to initialize production chat')
+    }
+
+    const billing = dependencies.getBilling?.() ?? null
+    const billedUserId = billing ? (c.get('userId' as never) as string | undefined) : undefined
+    let reservation: QuotaReservation | undefined
+    if (billing && billedUserId) {
+      const reserved = await billing.store.reserve(billedUserId, request.mode, Date.now(), billing.config.priceLabel)
+      if (!reserved.allowed) {
+        return c.json(
+          {
+            detail: quotaExceededDetail(request.mode, reserved.status),
+            code: 'quota_exceeded',
+            mode: request.mode,
+            billing: reserved.status,
+          },
+          402,
+        )
+      }
+      reservation = reserved.reservation
+    }
+    const releaseQuota = async () => {
+      if (!billing || !billedUserId || !reservation) return
+      const current = reservation
+      reservation = undefined
+      await billing.store.release(billedUserId, current).catch((error: unknown) => {
+        console.error('Failed to release quota reservation', error)
+      })
     }
 
     const complete = ({ compacted, ...response }: ChatResponse): WebChatResponse => {
@@ -347,14 +505,24 @@ export function createApp(
           controller.abort()
         })
         try {
+          let receivedText = false
           const response = await service.chat(request, {
             onProgress: (stage) => send('progress', { stage }),
             onSources: (sources) => send('sources', sources),
-            onText: (text) => send('text', { text }),
+            onText: (text) => {
+              if (text) receivedText = true
+              send('text', { text })
+            },
             signal: controller.signal,
           })
-          if (!controller.signal.aborted) send('done', complete(response))
+          // Refund only when aborted before any answer text arrived (prevents Stop-to-bypass quota).
+          if (controller.signal.aborted) {
+            if (!receivedText) await releaseQuota()
+          } else {
+            send('done', complete(response))
+          }
         } catch (error) {
+          await releaseQuota()
           if (!controller.signal.aborted && !isAbort(error)) {
             send('error', { detail: chatFailure(error).detail })
           }
@@ -369,6 +537,7 @@ export function createApp(
     try {
       return c.json(complete(await service.chat(request, { signal: c.req.raw.signal })))
     } catch (error) {
+      await releaseQuota()
       if (c.req.raw.signal.aborted || isAbort(error)) return c.body(null, 499 as ContentfulStatusCode)
       const { detail, status } = chatFailure(error)
       return c.json({ detail }, status)
@@ -399,7 +568,7 @@ export function createApp(
 
   app.onError((error, c) => {
     console.error('Unhandled API error', error)
-    const accountRoute = /^\/api\/(chats|account)(\/|$)/.test(c.req.path)
+    const accountRoute = /^\/api\/(chats|account|billing)(\/|$)/.test(c.req.path)
     return c.json({ detail: accountRoute ? ACCOUNT_FAILURE : FAILURE_DETAILS.internal }, 500)
   })
 

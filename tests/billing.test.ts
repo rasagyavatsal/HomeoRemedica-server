@@ -1,0 +1,338 @@
+import type { UnwrapWebhookEvent } from 'dodopayments/resources/webhooks/webhooks.js'
+import { describe, expect, it, vi } from 'vitest'
+
+import { type ChatHandler, createApp } from '../src/app.ts'
+import {
+  type BillingConfig,
+  type BillingRecord,
+  type BillingService,
+  type BillingStore,
+  type DodoClient,
+  type QuotaReservation,
+  type ReserveResult,
+  type UsageCounts,
+  applyDodoWebhookEvent,
+  buildBillingStatus,
+  isProActive,
+  periodFor,
+  quotaExceededDetail,
+} from '../src/billing.ts'
+import { FREE_DEEP_LIMIT, FREE_FAST_LIMIT, PRO_DEEP_LIMIT, PRO_PRICE_LABEL, type ChatMode, type ChatResponse } from '../src/contracts.ts'
+import { ProviderError } from '../src/errors.ts'
+import { fakeAccounts } from './fakes.ts'
+
+class MemoryBillingStore implements BillingStore {
+  readonly billing = new Map<string, BillingRecord>()
+  readonly usage = new Map<string, UsageCounts>()
+  readonly customers = new Map<string, string>()
+  readonly webhooks = new Set<string>()
+
+  #usageKey(userId: string, periodKey: string) {
+    return `${userId}:${periodKey}`
+  }
+
+  async getBilling(userId: string) {
+    return this.billing.get(userId) ?? null
+  }
+
+  async getUsage(userId: string, periodKey: string) {
+    return this.usage.get(this.#usageKey(userId, periodKey)) ?? { fastUsed: 0, deepUsed: 0 }
+  }
+
+  async reserve(userId: string, mode: ChatMode, now: number, priceLabel: string): Promise<ReserveResult> {
+    const record = this.billing.get(userId) ?? null
+    const period = periodFor(record, now)
+    const key = this.#usageKey(userId, period.key)
+    const current = this.usage.get(key) ?? { fastUsed: 0, deepUsed: 0 }
+    const status = buildBillingStatus(record, current, now, priceLabel)
+    const limit = mode === 'deep' ? status.usage.deepLimit : status.usage.fastLimit
+    const used = mode === 'deep' ? current.deepUsed : current.fastUsed
+    if (limit !== null && used >= limit) return { allowed: false, status }
+    const next = mode === 'deep' ? { ...current, deepUsed: current.deepUsed + 1 } : { ...current, fastUsed: current.fastUsed + 1 }
+    this.usage.set(key, next)
+    return { allowed: true, reservation: { periodKey: period.key, mode }, status: buildBillingStatus(record, next, now, priceLabel) }
+  }
+
+  async release(userId: string, reservation: QuotaReservation) {
+    const key = this.#usageKey(userId, reservation.periodKey)
+    const current = this.usage.get(key)
+    if (!current) return
+    this.usage.set(
+      key,
+      reservation.mode === 'deep'
+        ? { ...current, deepUsed: Math.max(0, current.deepUsed - 1) }
+        : { ...current, fastUsed: Math.max(0, current.fastUsed - 1) },
+    )
+  }
+
+  async linkCustomer(userId: string, customerId: string) {
+    this.customers.set(customerId, userId)
+  }
+
+  async findUserByCustomer(customerId: string) {
+    return this.customers.get(customerId) ?? null
+  }
+
+  async applyWebhook(
+    webhookId: string,
+    userId: string,
+    eventAt: number,
+    next: Omit<BillingRecord, 'lastEventAt' | 'updatedAt'>,
+  ) {
+    if (this.webhooks.has(webhookId)) return false
+    this.webhooks.add(webhookId)
+    const current = this.billing.get(userId)
+    if (current && current.lastEventAt > eventAt) return false
+    this.billing.set(userId, {
+      ...next,
+      customerId: next.customerId ?? current?.customerId ?? null,
+      subscriptionId: next.subscriptionId ?? current?.subscriptionId ?? null,
+      lastEventAt: eventAt,
+      updatedAt: eventAt,
+    })
+    return true
+  }
+
+  async deleteCustomerLinks(userId: string) {
+    for (const [customerId, uid] of [...this.customers]) {
+      if (uid === userId) this.customers.delete(customerId)
+    }
+  }
+}
+
+const config: BillingConfig = {
+  apiKey: 'dodo-test-key',
+  webhookSecret: 'whsec_test',
+  proProductId: 'pdt_pro_monthly',
+  environment: 'test_mode',
+  returnUrl: 'https://homeoremedica.com/billing',
+  priceLabel: PRO_PRICE_LABEL,
+}
+
+function subEvent(
+  type: 'subscription.active' | 'subscription.renewed' | 'subscription.cancelled' | 'subscription.expired',
+  overrides: Record<string, unknown> = {},
+  timestamp = '2026-12-22T06:00:00.000Z',
+): UnwrapWebhookEvent {
+  return {
+    business_id: 'bus_1',
+    timestamp,
+    type,
+    data: {
+      subscription_id: 'sub_1',
+      product_id: 'pdt_pro_monthly',
+      status: type === 'subscription.cancelled' ? 'cancelled' : type === 'subscription.expired' ? 'expired' : 'active',
+      cancel_at_next_billing_date: false,
+      previous_billing_date: '2026-12-22T06:00:00.000Z',
+      next_billing_date: '2027-01-22T06:00:00.000Z',
+      customer: { customer_id: 'cus_1', email: 'alice@example.com', name: 'alice' },
+      metadata: { firebase_uid: 'alice' },
+      ...overrides,
+    },
+  } as unknown as UnwrapWebhookEvent
+}
+
+function setup(options: { chatFailure?: Error | null } = {}) {
+  const accounts = fakeAccounts()
+  const store = new MemoryBillingStore()
+  let nextEvent: UnwrapWebhookEvent | Error = subEvent('subscription.active')
+  const dodo: DodoClient = {
+    createCheckout: vi.fn(async () => ({ sessionId: 'cks_1', checkoutUrl: 'https://checkout.dodopayments.com/session/cks_1' })),
+    createPortal: vi.fn(async () => ({ portalUrl: 'https://portal.dodopayments.com/session/1' })),
+    verifyWebhook: vi.fn(() => {
+      if (nextEvent instanceof Error) throw nextEvent
+      return nextEvent
+    }),
+  }
+  const billing: BillingService = { config, store, dodo }
+  const service: ChatHandler = {
+    async chat(): Promise<ChatResponse> {
+      if (options.chatFailure) throw options.chatFailure
+      return { answer: 'Answer', corpusVersion: 'homeolm-1', model: 'test', sources: [] }
+    },
+    async compact({ history }) {
+      return { summary: 'Summary', history: history.slice(-2) }
+    },
+  }
+  const app = createApp(
+    { getService: async () => service, getAccounts: () => accounts, getBilling: () => billing },
+    { rateLimiter: null, totalRateLimiter: null },
+  )
+  return { app, accounts, store, dodo, setWebhookEvent: (event: UnwrapWebhookEvent | Error) => { nextEvent = event } }
+}
+
+const read = (response: Response): Promise<any> => response.json()
+
+describe('billing helpers', () => {
+  it('honors remaining paid time on cancelled-at-period-end and past_due subscriptions', () => {
+    const now = Date.parse('2026-12-25T00:00:00.000Z')
+    const base: BillingRecord = {
+      plan: 'pro',
+      status: 'cancelled',
+      customerId: 'cus_1',
+      subscriptionId: 'sub_1',
+      productId: 'pdt_pro_monthly',
+      cancelAtPeriodEnd: true,
+      currentPeriodStart: '2026-12-01T00:00:00.000Z',
+      currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+      lastEventAt: now,
+      updatedAt: now,
+    }
+    expect(isProActive(base, now)).toBe(true)
+    expect(isProActive({ ...base, cancelAtPeriodEnd: false }, now)).toBe(false)
+    expect(isProActive({ ...base, status: 'past_due', cancelAtPeriodEnd: false }, now)).toBe(true)
+    expect(isProActive({ ...base, currentPeriodEnd: '2026-12-20T00:00:00.000Z' }, now)).toBe(false)
+  })
+
+  it('uses plain non-linked text for quota exceeded messages', () => {
+    const freeStatus = buildBillingStatus(null, { fastUsed: FREE_FAST_LIMIT, deepUsed: FREE_DEEP_LIMIT }, Date.now())
+    const deepMsg = quotaExceededDetail('deep', freeStatus)
+    const fastMsg = quotaExceededDetail('fast', freeStatus)
+    expect(deepMsg).not.toMatch(/https?:\/\/|homeoremedica\.com/i)
+    expect(fastMsg).not.toMatch(/https?:\/\/|homeoremedica\.com/i)
+    expect(deepMsg).toMatch(/visit our website/i)
+    expect(fastMsg).toMatch(/visit our website/i)
+  })
+
+  it('deduplicates webhooks and rejects stale events out of order', async () => {
+    const store = new MemoryBillingStore()
+    const newer = subEvent('subscription.cancelled', { status: 'cancelled' }, '2026-12-22T07:00:00.000Z')
+    const older = subEvent('subscription.active', { status: 'active' }, '2026-12-22T06:00:00.000Z')
+
+    expect(await applyDodoWebhookEvent(store, newer, 'evt_1', 'pdt_pro_monthly')).toEqual({ handled: true, applied: true })
+    expect(await applyDodoWebhookEvent(store, newer, 'evt_1', 'pdt_pro_monthly')).toEqual({ handled: true, applied: false })
+    expect(await applyDodoWebhookEvent(store, older, 'evt_2', 'pdt_pro_monthly')).toEqual({ handled: true, applied: false })
+    expect((await store.getBilling('alice'))?.status).toBe('cancelled')
+  })
+})
+
+describe('billing API and quota enforcement', () => {
+  it('exposes billingEnabled in /api/config and status for verified users only', async () => {
+    const { app } = setup()
+    expect((await read(await app.request('/api/config'))).billingEnabled).toBe(true)
+    expect((await app.request('/api/billing/status')).status).toBe(401)
+    expect((await app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-guest-anon' } })).status).toBe(403)
+    const res = await app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-alice' } })
+    expect(res.status).toBe(200)
+    expect(await read(res)).toMatchObject({
+      enabled: true,
+      plan: 'free',
+      status: 'none',
+      usage: { fastUsed: 0, fastLimit: FREE_FAST_LIMIT, deepUsed: 0, deepLimit: FREE_DEEP_LIMIT },
+      priceLabel: PRO_PRICE_LABEL,
+      canManage: false,
+    })
+  })
+
+  it('requires verified sign-in for chat when billing is active and enforces Free deep limit with 402', async () => {
+    const { app } = setup()
+    const ask = (mode: ChatMode, token?: string) =>
+      app.request('/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ message: 'Tell me about Nux vomica', mode }),
+      })
+
+    expect((await ask('fast')).status).toBe(401)
+    expect((await ask('fast', 'token-guest-anon')).status).toBe(403)
+    expect((await ask('deep', 'token-alice')).status).toBe(200)
+    expect((await ask('deep', 'token-alice')).status).toBe(200)
+    const blocked = await ask('deep', 'token-alice')
+    expect(blocked.status).toBe(402)
+    const body = await read(blocked)
+    expect(body.code).toBe('quota_exceeded')
+    expect(body.detail).not.toMatch(/https?:\/\//)
+    // Fast allowance stays separate from Deep.
+    expect((await ask('fast', 'token-alice')).status).toBe(200)
+  })
+
+  it('releases reserved quota when chat fails with a provider error', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { app, store } = setup({ chatFailure: new ProviderError('boom') })
+
+    const response = await app.request('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-alice' },
+      body: JSON.stringify({ message: 'question', mode: 'deep' }),
+    })
+
+    expect(response.status).toBe(502)
+    const status = await read(await app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-alice' } }))
+    expect(status.usage.deepUsed).toBe(0)
+    expect(store.usage.size).toBe(1)
+  })
+
+  it('creates checkout and portal sessions, activates Pro on valid webhook, and unlocks 60 deep queries', async () => {
+    const { app, dodo, setWebhookEvent } = setup()
+
+    const checkout = await app.request('/api/billing/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-alice' },
+      body: JSON.stringify({}),
+    })
+    expect(checkout.status).toBe(200)
+    expect(await read(checkout)).toEqual({ checkoutUrl: 'https://checkout.dodopayments.com/session/cks_1' })
+    expect(dodo.createCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'alice', email: 'alice@example.com', productId: 'pdt_pro_monthly' }),
+    )
+
+    // Reject missing signature headers and invalid signatures.
+    expect((await app.request('/api/webhooks/dodo', { method: 'POST', body: '{}' })).status).toBe(401)
+    setWebhookEvent(new Error('bad sig'))
+    const bad = await app.request('/api/webhooks/dodo', {
+      method: 'POST',
+      headers: { 'webhook-id': 'w1', 'webhook-signature': 'bad', 'webhook-timestamp': '1' },
+      body: '{}',
+    })
+    expect(bad.status).toBe(401)
+
+    // Valid webhook activates Pro.
+    setWebhookEvent(subEvent('subscription.active'))
+    const ok = await app.request('/api/webhooks/dodo', {
+      method: 'POST',
+      headers: { 'webhook-id': 'w2', 'webhook-signature': 'v1,abc', 'webhook-timestamp': '1' },
+      body: '{}',
+    })
+    expect(ok.status).toBe(200)
+    expect(await read(ok)).toEqual({ received: true, handled: true, applied: true })
+
+    const status = await read(await app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-alice' } }))
+    expect(status).toMatchObject({
+      plan: 'pro',
+      status: 'active',
+      canManage: true,
+      usage: { fastLimit: null, deepLimit: PRO_DEEP_LIMIT },
+    })
+
+    // Already active Pro cannot start duplicate checkout.
+    const dup = await app.request('/api/billing/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-alice' },
+      body: JSON.stringify({}),
+    })
+    expect(dup.status).toBe(409)
+
+    const portal = await app.request('/api/billing/portal', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer token-alice' },
+    })
+    expect(portal.status).toBe(200)
+    expect(await read(portal)).toEqual({ portalUrl: 'https://portal.dodopayments.com/session/1' })
+  })
+
+  it('ignores subscriptions for unrelated products so they cannot grant Pro', async () => {
+    const { app, setWebhookEvent } = setup()
+    setWebhookEvent(subEvent('subscription.active', { product_id: 'pdt_other' }))
+    const res = await app.request('/api/webhooks/dodo', {
+      method: 'POST',
+      headers: { 'webhook-id': 'w3', 'webhook-signature': 'v1,abc', 'webhook-timestamp': '1' },
+      body: '{}',
+    })
+    expect(res.status).toBe(200)
+    const status = await read(await app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-alice' } }))
+    expect(status.plan).toBe('free')
+  })
+})

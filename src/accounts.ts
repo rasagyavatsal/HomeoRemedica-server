@@ -41,6 +41,10 @@ export interface User {
   verified: boolean
   /** Whether this is a Firebase anonymous guest session, not yet linked to an email or Google account. */
   anonymous: boolean
+  /** Verified email address from the Firebase ID token, when present. */
+  email?: string | null
+  /** Display name from the Firebase ID token, when present. */
+  name?: string | null
 }
 
 export interface Accounts {
@@ -69,6 +73,8 @@ export function firebaseAccounts(config: AuthConfig): Accounts {
           id: token.uid,
           verified: token.email_verified === true,
           anonymous: token.firebase?.sign_in_provider === 'anonymous',
+          email: typeof token.email === 'string' ? token.email : null,
+          name: typeof token.name === 'string' ? token.name : null,
         }
       } catch (error) {
         // A bad or expired token means "sign in again"; anything else is a server problem.

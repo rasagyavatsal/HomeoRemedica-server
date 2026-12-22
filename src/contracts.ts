@@ -150,7 +150,64 @@ export interface ClientConfig {
   auth: AuthConfig | null
   /** Android builds with a lower versionCode must update before they are used; 0 when none must. */
   minAndroidVersionCode: number
+  /** Whether paid subscriptions and monthly usage limits are active on this server. */
+  billingEnabled: boolean
 }
+
+export const FREE_FAST_LIMIT = 15
+export const FREE_DEEP_LIMIT = 2
+export const PRO_DEEP_LIMIT = 60
+export const PRO_PRICE_LABEL = '₹1,000 / month'
+
+export type BillingPlan = 'free' | 'pro'
+
+export type SubscriptionStatus =
+  | 'none'
+  | 'pending'
+  | 'active'
+  | 'on_hold'
+  | 'paused'
+  | 'cancelled'
+  | 'failed'
+  | 'expired'
+  | 'past_due'
+
+export interface UsageQuota {
+  fastUsed: number
+  /** Null means unlimited fair-use (still guarded by rate limits). */
+  fastLimit: number | null
+  deepUsed: number
+  deepLimit: number
+  /** ISO timestamp when usage resets. */
+  periodEnd: string
+}
+
+/** `GET /api/billing/status`: the signed-in user's plan and current usage allowance. */
+export interface BillingStatus {
+  enabled: boolean
+  plan: BillingPlan
+  status: SubscriptionStatus
+  cancelAtPeriodEnd: boolean
+  currentPeriodStart: string | null
+  currentPeriodEnd: string | null
+  usage: UsageQuota
+  priceLabel: string
+  /** True when the user has a Dodo customer profile and can open the customer portal. */
+  canManage: boolean
+}
+
+/** `POST /api/billing/checkout` */
+export interface CheckoutResponse {
+  checkoutUrl: string
+}
+
+/** `POST /api/billing/portal` */
+export interface PortalResponse {
+  portalUrl: string
+}
+
+/** `POST /api/billing/checkout`: takes no client-controlled pricing fields. */
+export const CheckoutRequestSchema = z.strictObject({})
 
 export const MAX_SAVED_MESSAGES = 400
 export const MAX_CHAT_TITLE_CHARS = 200
