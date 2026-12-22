@@ -9,12 +9,14 @@ import { serve } from '@hono/node-server'
 
 import { firebaseAccounts } from '../src/accounts.ts'
 import { type ChatHandler, createApp } from '../src/app.ts'
-import type {
-  ChatOptions,
-  ChatRequest,
-  ChatResponse,
-  CompactRequest,
-  CompactResponse,
+import { type DodoEnvironment, firestoreBillingService } from '../src/billing.ts'
+import {
+  type ChatOptions,
+  type ChatRequest,
+  type ChatResponse,
+  type CompactRequest,
+  type CompactResponse,
+  PRO_PRICE_LABEL,
 } from '../src/contracts.ts'
 import { shouldCompact } from '../src/conversation.ts'
 import { ProviderTimeoutError } from '../src/errors.ts'
@@ -78,17 +80,33 @@ const accounts = firebaseAccounts({
   authDomain: `${PROJECT_ID}.firebaseapp.com`,
   emulator: `http://${AUTH_EMULATOR}`,
 })
+const dodoApiKey = process.env.DODO_API_KEY?.trim()
+const dodoWebhookSecret = process.env.DODO_WEBHOOK_SECRET?.trim()
+const dodoProProductId = process.env.DODO_PRO_PRODUCT_ID?.trim()
+const dodoEnvironment: DodoEnvironment = process.env.DODO_ENV?.trim() === 'live_mode' ? 'live_mode' : 'test_mode'
+const billing =
+  dodoApiKey && dodoWebhookSecret && dodoProProductId
+    ? firestoreBillingService(PROJECT_ID, {
+        apiKey: dodoApiKey,
+        webhookSecret: dodoWebhookSecret,
+        proProductId: dodoProProductId,
+        environment: dodoEnvironment,
+        returnUrl: process.env.BILLING_RETURN_URL?.trim() || 'http://127.0.0.1:5173/billing',
+        priceLabel: process.env.PRO_PRICE_LABEL?.trim() || PRO_PRICE_LABEL,
+      })
+    : null
 const app = createApp(
   {
     getService: async () => service,
     getAccounts: () => accounts,
+    getBilling: () => billing,
     getWebOrigins: () => [WEB_E2E_URL, 'http://127.0.0.1:5000', 'http://127.0.0.1:5173'],
   },
   { rateLimiter: new RateLimiter([{ limit: CHAT_LIMIT, windowMs: 60_000 }]), totalRateLimiter: null },
 )
 
 const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: E2E_PORT }, (info) => {
-  console.log(`HomeoRemedica e2e server: http://127.0.0.1:${info.port}`)
+  console.log(`HomeoRemedica e2e server: http://127.0.0.1:${info.port} (billing: ${billing ? 'enabled' : 'disabled'})`)
 })
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
