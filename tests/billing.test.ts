@@ -323,16 +323,36 @@ describe('billing API and quota enforcement', () => {
     expect(await read(portal)).toEqual({ portalUrl: 'https://portal.dodopayments.com/session/1' })
   })
 
-  it('ignores subscriptions for unrelated products so they cannot grant Pro', async () => {
-    const { app, setWebhookEvent } = setup()
-    setWebhookEvent(subEvent('subscription.active', { product_id: 'pdt_other' }))
+  it('ignores subscriptions for unrelated products without granting or downgrading Pro', async () => {
+    const { app, store, setWebhookEvent } = setup()
+    setWebhookEvent(subEvent('subscription.active', { product_id: 'pdt_other' }, '2026-12-22T06:00:00.000Z'))
     const res = await app.request('/api/webhooks/dodo', {
       method: 'POST',
       headers: { 'webhook-id': 'w3', 'webhook-signature': 'v1,abc', 'webhook-timestamp': '1' },
       body: '{}',
     })
     expect(res.status).toBe(200)
+    expect(await read(res)).toEqual({ received: true, handled: false, applied: false, reason: 'unrelated_product' })
     const status = await read(await app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-alice' } }))
     expect(status.plan).toBe('free')
+    expect(store.customers.size).toBe(0)
+
+    // Existing active Pro must not be overwritten by a newer webhook for a different product.
+    setWebhookEvent(subEvent('subscription.active', { product_id: 'pdt_pro_monthly' }, '2026-12-22T07:00:00.000Z'))
+    await app.request('/api/webhooks/dodo', {
+      method: 'POST',
+      headers: { 'webhook-id': 'w4', 'webhook-signature': 'v1,abc', 'webhook-timestamp': '2' },
+      body: '{}',
+    })
+    setWebhookEvent(subEvent('subscription.cancelled', { product_id: 'pdt_other' }, '2026-12-22T08:00:00.000Z'))
+    const ignored = await app.request('/api/webhooks/dodo', {
+      method: 'POST',
+      headers: { 'webhook-id': 'w5', 'webhook-signature': 'v1,abc', 'webhook-timestamp': '3' },
+      body: '{}',
+    })
+    expect(ignored.status).toBe(200)
+    expect(await read(ignored)).toEqual({ received: true, handled: false, applied: false, reason: 'unrelated_product' })
+    const after = await read(await app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-alice' } }))
+    expect(after.plan).toBe('pro')
   })
 })

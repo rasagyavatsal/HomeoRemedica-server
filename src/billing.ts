@@ -276,6 +276,9 @@ export async function applyDodoWebhookEvent(
   const productId = typeof data.product_id === 'string' && data.product_id.trim()
     ? data.product_id.trim()
     : null
+  if (productId !== proProductId) {
+    return { handled: false, applied: false, reason: 'unrelated_product' }
+  }
 
   const metadataUid = typeof metadata.firebase_uid === 'string' && metadata.firebase_uid.trim()
     ? metadata.firebase_uid.trim()
@@ -288,9 +291,8 @@ export async function applyDodoWebhookEvent(
   const eventMs = Date.parse(event.timestamp)
   const eventAt = Number.isFinite(eventMs) ? eventMs : now
   const status = normalizeStatus(data.status)
-  const isProProduct = productId === proProductId
   const nextRecord: Omit<BillingRecord, 'lastEventAt' | 'updatedAt'> = {
-    plan: isProProduct ? 'pro' : 'free',
+    plan: 'pro',
     status,
     customerId,
     subscriptionId,
