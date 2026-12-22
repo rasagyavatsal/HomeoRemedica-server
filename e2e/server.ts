@@ -79,7 +79,11 @@ const accounts = firebaseAccounts({
   emulator: `http://${AUTH_EMULATOR}`,
 })
 const app = createApp(
-  { getService: async () => service, getAccounts: () => accounts, getWebOrigins: () => [WEB_E2E_URL] },
+  {
+    getService: async () => service,
+    getAccounts: () => accounts,
+    getWebOrigins: () => [WEB_E2E_URL, 'http://127.0.0.1:5000', 'http://127.0.0.1:5173'],
+  },
   { rateLimiter: new RateLimiter([{ limit: CHAT_LIMIT, windowMs: 60_000 }]), totalRateLimiter: null },
 )
 
