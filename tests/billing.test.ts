@@ -229,7 +229,7 @@ describe('billing API and quota enforcement', () => {
     })
   })
 
-  it('requires verified sign-in for chat when billing is active and enforces Free deep limit with 402', async () => {
+  it('requires verified sign-in for chat and enforces Free deep limit with 402', async () => {
     const { app } = setup()
     const ask = (mode: ChatMode, token?: string) =>
       app.request('/api/chat', {

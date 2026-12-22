@@ -473,3 +473,47 @@ describe('anonymous guest sessions', () => {
     expect((await request('POST', '/api/account/merge', { user: 'alice', body: { fromToken: 'bad-token' } })).status).toBe(400)
   })
 })
+
+describe('chat sign-in requirement', () => {
+  it('requires a verified non-anonymous account for chat and compaction even without billing', async () => {
+    const accounts = fakeAccounts()
+    const service = {
+      async chat() {
+        return { answer: 'Answer', corpusVersion: 'homeolm-1', model: 'test', sources: [] }
+      },
+      async compact({ history }: { history: { role: 'user' | 'assistant'; content: string }[] }) {
+        return { summary: 'Summary', history: history.slice(-2) }
+      },
+    }
+    const app = createApp({ getService: async () => service, getAccounts: () => accounts }, { rateLimiter: null, totalRateLimiter: null })
+    const post = (path: string, body: unknown, token?: string) =>
+      app.request(path, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(body),
+      })
+
+    const chatBody = { message: 'Tell me about Bryonia' }
+    const compactBody = {
+      history: [
+        { role: 'user', content: 'Q1' },
+        { role: 'assistant', content: 'A1' },
+        { role: 'user', content: 'Q2' },
+        { role: 'assistant', content: 'A2' },
+      ],
+    }
+
+    for (const [path, body] of [
+      ['/api/chat', chatBody],
+      ['/api/chat/compact', compactBody],
+    ] as const) {
+      expect((await post(path, body)).status).toBe(401)
+      expect((await post(path, body, 'token-guest1-anon')).status).toBe(403)
+      expect((await post(path, body, 'token-alice-unverified')).status).toBe(403)
+      expect((await post(path, body, 'token-alice')).status).toBe(200)
+    }
+  })
+})

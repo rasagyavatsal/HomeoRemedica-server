@@ -425,12 +425,15 @@ export function createApp(
       }
       await next()
     })
-  // When billing is active, chat and compaction require a verified signed-in account so quotas cannot be bypassed.
-  const requireVerifiedWhenBilled = createMiddleware<{ Variables: { userId?: string } }>(async (c, next) => {
-    const billing = dependencies.getBilling?.() ?? null
-    if (!billing) return next()
+  // Chat and compaction always require a verified signed-in account when accounts are configured
+  // (and fail closed if billing is enabled without accounts).
+  const requireVerifiedForChat = createMiddleware<{ Variables: { userId?: string } }>(async (c, next) => {
     const accounts = dependencies.getAccounts?.() ?? null
-    if (!accounts) return c.json({ detail: 'Accounts are not available on this server.' }, 503)
+    const billing = dependencies.getBilling?.() ?? null
+    if (!accounts) {
+      if (billing) return c.json({ detail: 'Accounts are not available on this server.' }, 503)
+      return next()
+    }
     const token = c.req.header('Authorization')?.match(/^Bearer (\S+)$/)?.[1]
     const user = token ? await accounts.user(token) : undefined
     if (!user) return c.json({ detail: 'Please sign in to ask questions.' }, 401)
@@ -442,8 +445,8 @@ export function createApp(
   })
 
   const questionLimits = limited(rateLimiter, totalRateLimiter)
-  app.post('/api/chat', requireVerifiedWhenBilled, questionLimits)
-  app.post('/api/chat/compact', requireVerifiedWhenBilled, questionLimits)
+  app.post('/api/chat', requireVerifiedForChat, questionLimits)
+  app.post('/api/chat/compact', requireVerifiedForChat, questionLimits)
 
   app.post('/api/chat', async (c) => {
     const request = await readBody(c, ChatRequestSchema)
