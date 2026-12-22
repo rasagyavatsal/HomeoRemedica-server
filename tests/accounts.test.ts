@@ -187,6 +187,7 @@ describe('saved chats', () => {
     ['too many messages', { ...chat('Question'), messages: Array.from({ length: MAX_SAVED_MESSAGES + 1 }, (_, id) => ({ id, role: 'user', content: 'Q' })) }],
     ['a bad role', { ...chat('Question'), messages: [{ id: 0, role: 'system', content: 'Q' }] }],
     ['a bad message status', { ...chat('Question'), messages: [{ id: 0, role: 'assistant', content: 'A', status: 'error' }] }],
+    ['duplicate message ids', { ...chat('Question'), messages: [{ id: 0, role: 'user', content: 'Q' }, { id: 0, role: 'assistant', content: 'A' }] }],
   ])('rejects a chat with %s', async (_, body) => {
     const { request, accounts } = setup()
 
@@ -462,6 +463,34 @@ describe('anonymous guest sessions', () => {
     expect((await read(await request('GET', '/api/chats/guest-chat/feedback', { user: 'alice' }))).ratings[1]?.comment).toBe('Helpful')
     expect(accounts.chats.users.has('guest1')).toBe(false)
     expect(accounts.deleted).toEqual(['guest1'])
+  })
+
+  it('rejects concurrent merges of the same anonymous session so chats move only once', async () => {
+    const { request, accounts } = setup()
+    await request('PUT', '/api/chats/guest-chat', { user: 'guest1-anon', body: chat('Guest question', 2_000) })
+
+    const originalMoveAll = accounts.chats.moveAll.bind(accounts.chats)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    accounts.chats.moveAll = async (fromUserId, toUserId) => {
+      await gate
+      return originalMoveAll(fromUserId, toUserId)
+    }
+
+    const firstPromise = request('POST', '/api/account/merge', { user: 'alice', body: { fromToken: 'token-guest1-anon' } })
+    await Promise.resolve()
+    const secondPromise = request('POST', '/api/account/merge', { user: 'bob', body: { fromToken: 'token-guest1-anon' } })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    release()
+
+    const [first, second] = await Promise.all([firstPromise, secondPromise])
+    expect([first.status, second.status]).toEqual([204, 409])
+    expect(await read(await request('GET', '/api/chats', { user: 'alice' }))).toEqual({
+      chats: [{ id: 'guest-chat', title: 'Guest question', updatedAt: 2_000 }],
+    })
+    expect(await read(await request('GET', '/api/chats', { user: 'bob' }))).toEqual({ chats: [] })
   })
 
   it('rejects invalid merge requests', async () => {

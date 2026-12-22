@@ -287,6 +287,7 @@ export function createApp(
   )
 
   // Move an anonymous guest session's chats and ratings into a verified account, then remove the guest session.
+  const mergingGuests = new Set<string>()
   app.post(
     '/api/account/merge',
     signedInWrite,
@@ -300,10 +301,18 @@ export function createApp(
       const from = await c.var.accounts.user(body.fromToken, { checkRevoked: true })
       if (!from || !from.anonymous) return c.json({ detail: 'Only an anonymous session can be merged.' }, 400)
       if (from.id === c.var.userId) return c.body(null, 204)
-      await c.var.accounts.chats.moveAll(from.id, c.var.userId)
-      await c.var.accounts.feedback.moveAll(from.id, c.var.userId)
-      await c.var.accounts.chats.deleteAll(from.id)
-      await c.var.accounts.deleteUser(from.id)
+      if (mergingGuests.has(from.id)) {
+        return c.json({ detail: 'This guest session is already being merged.' }, 409)
+      }
+      mergingGuests.add(from.id)
+      try {
+        await c.var.accounts.chats.moveAll(from.id, c.var.userId)
+        await c.var.accounts.feedback.moveAll(from.id, c.var.userId)
+        await c.var.accounts.chats.deleteAll(from.id)
+        await c.var.accounts.deleteUser(from.id)
+      } finally {
+        mergingGuests.delete(from.id)
+      }
       return c.body(null, 204)
     },
   )

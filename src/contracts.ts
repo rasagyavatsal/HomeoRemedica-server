@@ -250,7 +250,10 @@ export const SavedChatSchema = z.strictObject(
     messages: z
       .array(SavedMessageSchema)
       .min(1)
-      .max(MAX_SAVED_MESSAGES, { error: `a chat must not exceed ${MAX_SAVED_MESSAGES} messages` }),
+      .max(MAX_SAVED_MESSAGES, { error: `a chat must not exceed ${MAX_SAVED_MESSAGES} messages` })
+      .refine((messages) => new Set(messages.map((message) => message.id)).size === messages.length, {
+        error: 'message ids must not repeat',
+      }),
     history: z.array(ChatTurnSchema).max(MAX_HISTORY_TURNS),
     /** What compacting the chat condensed its earlier turns into. */
     summary: z.string().max(MAX_TURN_CHARS).optional(),
