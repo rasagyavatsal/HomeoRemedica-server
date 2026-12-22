@@ -1,4 +1,4 @@
-/** Build the production HomoeoLM-1 chat service. */
+/** Build the production HomeoLM-1 chat service. */
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,7 +12,7 @@ import {
   DEFAULT_MEMORY_MODEL,
   MemoExecutiveEngine,
   buildOpenRouterExtraBody,
-} from './homoeolm.ts'
+} from './homeolm.ts'
 import { DEFAULT_OPENROUTER_BASE_URL, OpenAIChatClient, pingHealth } from './llm.ts'
 import { ChatService } from './service.ts'
 

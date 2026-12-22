@@ -27,7 +27,7 @@ class StubService implements ChatHandler {
     if (this.failure !== null) throw this.failure
     const response: ChatResponse = {
       answer: this.answer,
-      corpusVersion: 'homoeolm-1',
+      corpusVersion: 'homeolm-1',
       model: 'google/gemma-4-26b-a4b-it',
       sources: [],
       ...(this.compacted && { compacted: this.compacted }),
@@ -110,7 +110,7 @@ it('health needs neither corpus nor provider configuration', async () => {
   expect(await read(response)).toEqual({ status: 'ok' })
 })
 
-it('books returns the five HomoeoLM-1 texts without initializing providers', async () => {
+it('books returns the five HomeoLM-1 texts without initializing providers', async () => {
   const { app } = setup({ getService: unexpected('listing books must not construct chat providers') })
 
   const response = await app.request('/api/books')
@@ -133,7 +133,7 @@ it('forwards history and mode and returns no passage sources', async () => {
   expect(service.requests).toEqual([{ message: 'What about irritability?', history, mode: 'deep' }])
   expect(await read(response)).toEqual({
     answer: service.answer,
-    corpusVersion: 'homoeolm-1',
+    corpusVersion: 'homeolm-1',
     model: 'google/gemma-4-26b-a4b-it',
     history: [...history, { role: 'user', content: 'What about irritability?' }, { role: 'assistant', content: service.answer }],
     sources: [],

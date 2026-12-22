@@ -22,7 +22,7 @@ export const FAIL_ONCE = '[fail once]'
 /** A compacted chat's summary begins with this, then lists the questions it condensed. */
 export const SUMMARY_PREFIX = 'Earlier, the user asked:'
 
-/** HomoeoLM-1 answers name books in prose and return no passage sources. */
+/** HomeoLM-1 answers name books in prose and return no passage sources. */
 export const SOURCES = [] as const
 
 export function answerTo(question: string, previousQuestion: string | undefined, mode: 'fast' | 'deep' = 'fast'): string {

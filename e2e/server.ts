@@ -60,7 +60,7 @@ class ScriptedChat implements ChatHandler {
       await sleep(delay, undefined, { signal })
       onText?.(word)
     }
-    return { answer, corpusVersion: 'homoeolm-1', model: 'scripted', sources: SOURCES, ...(compacted && { compacted }) }
+    return { answer, corpusVersion: 'homeolm-1', model: 'scripted', sources: SOURCES, ...(compacted && { compacted }) }
   }
 
   async compact({ history, summary }: CompactRequest, { signal }: { signal?: AbortSignal } = {}): Promise<CompactResponse> {

@@ -1,4 +1,4 @@
-/** HomoeoLM-1 MeMo Executive Engine (fast unified refinement and deep 3-stage modes). */
+/** HomeoLM-1 MeMo Executive Engine (fast unified refinement and deep 3-stage modes). */
 
 import { BOOK_TITLES, ENGLISH_NOUN_REMEDIES, detectBooksCited, extractRemediesFromText } from './books.ts'
 import type { ChatMode, ChatTurn, CompactRequest } from './contracts.ts'
@@ -557,7 +557,7 @@ function buildFinalSynthesisCore(
 ): string {
   const evidenceStr = formatEvidenceBlock(history)
   const factsStr = formatKnownFacts(state.knownFacts)
-  return `You are HomoeoLM-1, a historical homoeopathic materia medica and repertory reference assistant used by qualified homoeopathic practitioners.
+  return `You are HomeoLM-1, a historical homoeopathic materia medica and repertory reference assistant used by qualified homoeopathic practitioners.
 Your knowledge comes ONLY from the classical book findings below across these five classical books:
 ${BOOK_TITLES.join(', ')}.
 
@@ -732,7 +732,7 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   })
 }
 
-/** Orchestrates HomoeoLM-1 Grounding, Refinement (fast unified or deep 3-stage), and Final Synthesis. */
+/** Orchestrates HomeoLM-1 Grounding, Refinement (fast unified or deep 3-stage), and Final Synthesis. */
 export class MemoExecutiveEngine {
   readonly #em: ModelClient
   readonly #mem: ModelClient

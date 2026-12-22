@@ -21,7 +21,7 @@ describe('settings', () => {
     rmSync(directory, { recursive: true, force: true })
   })
 
-  it('defaults to HomoeoLM-1 models and reads provider keys', () => {
+  it('defaults to HomeoLM-1 models and reads provider keys', () => {
     const settings = loadSettings(
       {
         OPENROUTER_API_KEY: 'openrouter-key',

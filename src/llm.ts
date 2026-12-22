@@ -185,7 +185,7 @@ export async function pingHealth(
     const response = await send(
       fetchImpl,
       healthUrl,
-      { method: 'GET', headers: { 'User-Agent': 'HomeoRemedica-HomoeoLM/1.0' } },
+      { method: 'GET', headers: { 'User-Agent': 'HomeoRemedica-HomeoLM/1.0' } },
       { label: 'Memory health', timeoutMs, signal },
     )
     return response.status >= 200 && response.status < 300
@@ -249,7 +249,7 @@ export class OpenAIChatClient implements ModelClient {
     this.#label = label
     this.#headers = {
       'Content-Type': 'application/json',
-      'User-Agent': 'HomeoRemedica-HomoeoLM/1.0',
+      'User-Agent': 'HomeoRemedica-HomeoLM/1.0',
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     }
     this.#fetch = fetchImpl

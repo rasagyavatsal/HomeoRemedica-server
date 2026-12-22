@@ -1,4 +1,4 @@
-/** HomoeoLM-1 book catalog and canonical remedy matching. */
+/** HomeoLM-1 book catalog and canonical remedy matching. */
 
 import type { BookSummary } from './contracts.ts'
 
@@ -283,7 +283,7 @@ function normalizeForMatch(text: string): string {
     .replace(/-/g, ' ')
 }
 
-/** Identify which of the five HomoeoLM-1 books are cited in `text`. */
+/** Identify which of the five HomeoLM-1 books are cited in `text`. */
 export function detectBooksCited(text: string): string[] {
   const normalized = normalizeForMatch(text || '')
   return BOOK_PATTERNS.filter(([, pattern]) => pattern.test(normalized)).map(([title]) => title)

@@ -83,7 +83,7 @@ export interface BookSummary {
   author: string | null
 }
 
-/** Retained for compatibility with saved chats and older clients; HomoeoLM-1 returns none. */
+/** Retained for compatibility with saved chats and older clients; HomeoLM-1 returns none. */
 export interface Citation {
   id: string
   bookId: string
@@ -96,22 +96,22 @@ export interface Citation {
 }
 
 /** The corpus every answer comes from. */
-export const CORPUS_VERSION = 'homoeolm-1'
+export const CORPUS_VERSION = 'homeolm-1'
 
 export interface ChatResponse {
   answer: string
   corpusVersion: string
   model: string
-  /** Always empty for HomoeoLM-1; kept on the wire for older clients. */
+  /** Always empty for HomeoLM-1; kept on the wire for older clients. */
   sources: readonly Citation[]
   /** The context a nearly full chat was condensed into before it was answered. */
   compacted?: CompactResponse
 }
 
 export interface ChatOptions {
-  /** Receives each stage label while HomoeoLM-1 retrieves and prepares the answer. */
+  /** Receives each stage label while HomeoLM-1 retrieves and prepares the answer. */
   onProgress?: ((stage: string) => void) | undefined
-  /** Receives the citation list (empty for HomoeoLM-1) before any answer text. */
+  /** Receives the citation list (empty for HomeoLM-1) before any answer text. */
   onSources?: ((sources: readonly Citation[]) => void) | undefined
   /** Receives each piece of answer text as it is generated. */
   onText?: ((text: string) => void) | undefined
