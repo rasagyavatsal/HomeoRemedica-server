@@ -81,8 +81,13 @@ class MemoryBillingStore implements BillingStore {
   ) {
     if (this.webhooks.has(webhookId)) return false
     this.webhooks.add(webhookId)
+    if (next.customerId) {
+      const existingOwner = this.customers.get(next.customerId)
+      if (existingOwner && existingOwner !== userId) return false
+    }
     const current = this.billing.get(userId)
     if (current && current.lastEventAt > eventAt) return false
+    if (next.customerId) this.customers.set(next.customerId, userId)
     this.billing.set(userId, {
       ...next,
       customerId: next.customerId ?? current?.customerId ?? null,
@@ -354,5 +359,140 @@ describe('billing API and quota enforcement', () => {
     expect(await read(ignored)).toEqual({ received: true, handled: false, applied: false, reason: 'unrelated_product' })
     const after = await read(await app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-alice' } }))
     expect(after.plan).toBe('pro')
+  })
+
+  it('ignores late webhooks for deleted accounts without recreating billing or customer links', async () => {
+    const { app, store, setWebhookEvent } = setup()
+    setWebhookEvent(subEvent('subscription.active', { customer: { customer_id: 'cus_del' } }, '2026-12-22T06:00:00.000Z'))
+    const first = await app.request('/api/webhooks/dodo', {
+      method: 'POST',
+      headers: { 'webhook-id': 'w-del-1', 'webhook-signature': 'v1,abc', 'webhook-timestamp': '1' },
+      body: '{}',
+    })
+    expect(await read(first)).toEqual({ received: true, handled: true, applied: true })
+
+    const del = await app.request('/api/account', {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer token-alice' },
+    })
+    expect(del.status).toBe(204)
+    expect(store.customers.has('cus_del')).toBe(false)
+    store.billing.delete('alice')
+
+    setWebhookEvent(subEvent('subscription.renewed', { customer: { customer_id: 'cus_del' } }, '2026-12-22T07:00:00.000Z'))
+    const late = await app.request('/api/webhooks/dodo', {
+      method: 'POST',
+      headers: { 'webhook-id': 'w-del-2', 'webhook-signature': 'v1,abc', 'webhook-timestamp': '2' },
+      body: '{}',
+    })
+    expect(await read(late)).toEqual({ received: true, handled: false, applied: false, reason: 'user_deleted' })
+    expect(store.customers.has('cus_del')).toBe(false)
+    expect(store.billing.has('alice')).toBe(false)
+  })
+
+  it('prevents stale or cross-user webhooks from hijacking an existing customer link', async () => {
+    const { app, store, setWebhookEvent } = setup()
+    setWebhookEvent(
+      subEvent('subscription.active', {
+        customer: { customer_id: 'cus_shared' },
+        metadata: { firebase_uid: 'alice' },
+      }, '2026-12-22T10:00:00.000Z'),
+    )
+    await app.request('/api/webhooks/dodo', {
+      method: 'POST',
+      headers: { 'webhook-id': 'w-own-1', 'webhook-signature': 'v1,abc', 'webhook-timestamp': '1' },
+      body: '{}',
+    })
+    setWebhookEvent(
+      subEvent('subscription.cancelled', {
+        status: 'cancelled',
+        customer: { customer_id: 'cus_shared' },
+        metadata: { firebase_uid: 'bob' },
+      }, '2026-12-22T08:00:00.000Z'),
+    )
+    const hijack = await app.request('/api/webhooks/dodo', {
+      method: 'POST',
+      headers: { 'webhook-id': 'w-own-2', 'webhook-signature': 'v1,abc', 'webhook-timestamp': '2' },
+      body: '{}',
+    })
+    expect(await read(hijack)).toEqual({ received: true, handled: true, applied: false })
+    expect(store.customers.get('cus_shared')).toBe('alice')
+    expect(store.billing.has('bob')).toBe(false)
+  })
+
+  it('separates usage periods when a user resubscribes with a new subscription on the same UTC day', () => {
+    const now = Date.parse('2026-12-22T12:00:00.000Z')
+    const base: BillingRecord = {
+      plan: 'pro',
+      status: 'active',
+      customerId: 'cus_1',
+      subscriptionId: 'sub_old',
+      productId: 'pdt_pro_monthly',
+      cancelAtPeriodEnd: false,
+      currentPeriodStart: '2026-12-22T01:00:00.000Z',
+      currentPeriodEnd: '2027-01-22T01:00:00.000Z',
+      lastEventAt: now,
+      updatedAt: now,
+    }
+    const p1 = periodFor(base, now)
+    const p2 = periodFor({ ...base, subscriptionId: 'sub_new', currentPeriodStart: '2026-12-22T05:00:00.000Z' }, now)
+    expect(p1.key).not.toBe(p2.key)
+  })
+
+  it('keeps reserved quota when an SSE client aborts after text arrives and refunds before text', async () => {
+    const accounts = fakeAccounts()
+    const store = new MemoryBillingStore()
+    const billing: BillingService = {
+      config,
+      store,
+      dodo: {
+        createCheckout: vi.fn(),
+        createPortal: vi.fn(),
+        verifyWebhook: vi.fn(),
+      },
+    }
+    let emitText = false
+    const service: ChatHandler = {
+      async chat(_request, options): Promise<ChatResponse> {
+        if (emitText) options?.onText?.('First word ')
+        return new Promise<ChatResponse>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        })
+      },
+      async compact({ history }) {
+        return { summary: 'Summary', history: history.slice(-2) }
+      },
+    }
+    const app = createApp(
+      { getService: async () => service, getAccounts: () => accounts, getBilling: () => billing },
+      { rateLimiter: null, totalRateLimiter: null },
+    )
+
+    const runAbort = async (sendText: boolean) => {
+      emitText = sendText
+      const ac = new AbortController()
+      const res = await app.request('/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          Authorization: 'Bearer token-alice',
+        },
+        body: JSON.stringify({ message: 'question', mode: 'deep' }),
+        signal: ac.signal,
+      })
+      const reader = res.body!.getReader()
+      if (sendText) {
+        await reader.read()
+      }
+      ac.abort()
+      await reader.cancel()
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      const status = await read(await app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-alice' } }))
+      return status.usage.deepUsed as number
+    }
+
+    expect(await runAbort(false)).toBe(0)
+    expect(await runAbort(true)).toBe(1)
   })
 })

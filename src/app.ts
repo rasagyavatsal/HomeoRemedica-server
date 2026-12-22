@@ -396,7 +396,15 @@ export function createApp(
       } catch {
         return c.json({ detail: 'Invalid webhook signature.' }, 401)
       }
-      const result = await applyDodoWebhookEvent(billing.store, event, webhookId, billing.config.proProductId)
+      const accounts = dependencies.getAccounts?.() ?? null
+      const result = await applyDodoWebhookEvent(
+        billing.store,
+        event,
+        webhookId,
+        billing.config.proProductId,
+        Date.now(),
+        accounts?.userExists,
+      )
       return c.json({ received: true, ...result })
     },
   )
@@ -504,8 +512,8 @@ export function createApp(
           clearInterval(keepalive)
           controller.abort()
         })
+        let receivedText = false
         try {
-          let receivedText = false
           const response = await service.chat(request, {
             onProgress: (stage) => send('progress', { stage }),
             onSources: (sources) => send('sources', sources),
@@ -522,8 +530,10 @@ export function createApp(
             send('done', complete(response))
           }
         } catch (error) {
-          await releaseQuota()
-          if (!controller.signal.aborted && !isAbort(error)) {
+          const aborted = controller.signal.aborted || isAbort(error)
+          // Refund provider failures or pre-text aborts; keep quota if aborted after text streamed.
+          if (!aborted || !receivedText) await releaseQuota()
+          if (!aborted) {
             send('error', { detail: chatFailure(error).detail })
           }
         } finally {

@@ -173,5 +173,8 @@ export function fakeAccounts(
     async deleteUser(userId) {
       deleted.push(userId)
     },
+    async userExists(userId) {
+      return !deleted.includes(userId)
+    },
   }
 }

@@ -160,8 +160,9 @@ export function periodFor(record: BillingRecord | null, now: number): BillingPer
     const startMs = Date.parse(record.currentPeriodStart)
     const endMs = Date.parse(record.currentPeriodEnd)
     if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+      const subPart = record.subscriptionId ? `${record.subscriptionId}-` : ''
       return {
-        key: `sub-${record.currentPeriodStart.slice(0, 10)}`,
+        key: `sub-${subPart}${record.currentPeriodStart.slice(0, 10)}`,
         startIso: new Date(startMs).toISOString(),
         endIso: new Date(endMs).toISOString(),
       }
@@ -259,6 +260,7 @@ export async function applyDodoWebhookEvent(
   webhookId: string,
   proProductId: string,
   now = Date.now(),
+  userExists?: (userId: string) => Promise<boolean>,
 ): Promise<{ handled: boolean; applied: boolean; reason?: string }> {
   if (!isSubscriptionEvent(event)) {
     return { handled: false, applied: false, reason: 'ignored_event_type' }
@@ -287,6 +289,9 @@ export async function applyDodoWebhookEvent(
   if (!userId) {
     return { handled: false, applied: false, reason: 'unknown_user' }
   }
+  if (userExists && !(await userExists(userId))) {
+    return { handled: false, applied: false, reason: 'user_deleted' }
+  }
 
   const eventMs = Date.parse(event.timestamp)
   const eventAt = Number.isFinite(eventMs) ? eventMs : now
@@ -302,9 +307,6 @@ export async function applyDodoWebhookEvent(
     currentPeriodEnd: parseIsoOrNull(data.next_billing_date),
   }
 
-  if (customerId) {
-    await store.linkCustomer(userId, customerId)
-  }
   const applied = await store.applyWebhook(webhookId, userId, eventAt, nextRecord)
   return { handled: true, applied }
 }
@@ -464,13 +466,27 @@ export class FirestoreBillingStore implements BillingStore {
   ): Promise<boolean> {
     const webhookRef = this.#webhookDoc(webhookId)
     const billingRef = this.#billingDoc(userId)
+    const customerRef = next.customerId ? this.#customerDoc(next.customerId) : null
     return this.#db.runTransaction(async (tx) => {
-      const [eventSnap, billingSnap] = await Promise.all([tx.get(webhookRef), tx.get(billingRef)])
+      const [eventSnap, billingSnap, customerSnap] = await Promise.all([
+        tx.get(webhookRef),
+        tx.get(billingRef),
+        customerRef ? tx.get(customerRef) : Promise.resolve(null),
+      ])
       if (eventSnap.exists) return false
       const current = billingSnap.exists ? (billingSnap.data() as BillingRecord) : null
       const now = Date.now()
       tx.set(webhookRef, { userId, eventAt, processedAt: now })
+      if (customerSnap?.exists) {
+        const existingOwner = customerSnap.get('userId')
+        if (typeof existingOwner === 'string' && existingOwner.trim() && existingOwner !== userId) {
+          return false
+        }
+      }
       if (current && current.lastEventAt > eventAt) return false
+      if (customerRef) {
+        tx.set(customerRef, { userId, updatedAt: now }, { merge: true })
+      }
       tx.set(billingRef, {
         ...next,
         customerId: next.customerId ?? current?.customerId ?? null,

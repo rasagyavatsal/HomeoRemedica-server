@@ -55,6 +55,8 @@ export interface Accounts {
   user(idToken: string, options?: { checkRevoked?: boolean }): Promise<User | undefined>
   /** Remove the sign-in itself; delete the user's chats first. */
   deleteUser(userId: string): Promise<void>
+  /** Whether the Firebase account still exists (used to skip late billing webhooks for deleted accounts). */
+  userExists?(userId: string): Promise<boolean>
 }
 
 export function firebaseAccounts(config: AuthConfig): Accounts {
@@ -87,6 +89,15 @@ export function firebaseAccounts(config: AuthConfig): Accounts {
         await auth.deleteUser(userId)
       } catch (error) {
         if (!(isAuthError(error) && error.code === 'auth/user-not-found')) throw error
+      }
+    },
+    async userExists(userId) {
+      try {
+        await auth.getUser(userId)
+        return true
+      } catch (error) {
+        if (isAuthError(error) && error.code === 'auth/user-not-found') return false
+        throw error
       }
     },
   }
