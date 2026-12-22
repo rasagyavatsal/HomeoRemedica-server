@@ -7,6 +7,13 @@
 * **corpus:** rename the source dataset to `dataset/corpus.json` and consolidate each release into
   one `corpus.sqlite` database with book-filtered retrieval.
 
+## [13.2.0](https://github.com/rasagyavatsal/homeoremedica-server/compare/v13.1.0...v13.2.0) (2026-12-22)
+
+
+### Features
+
+* require verified sign-in for warmup and send bearer token on health ping ([0213f46](https://github.com/rasagyavatsal/homeoremedica-server/commit/0213f46ce6c0413a233f76fe896f51c627286fbb))
+
 ## [13.1.0](https://github.com/rasagyavatsal/homeoremedica-server/compare/v13.0.2...v13.1.0) (2026-12-22)
 
 
