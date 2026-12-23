@@ -1,4 +1,4 @@
-/** HomeoLM-1 MeMo Executive Engine (fast unified refinement and deep 3-stage modes). */
+/** HomoeoLM-1 MeMo Executive Engine (fast unified refinement and deep 3-stage modes). */
 
 import { BOOK_TITLES, ENGLISH_NOUN_REMEDIES, detectBooksCited, extractRemediesFromText } from './books.ts'
 import type { ChatMode, ChatTurn, CompactRequest } from './contracts.ts'
@@ -20,7 +20,7 @@ export const STAGE3_EM_TEMP = 1.0
 export const STAGE3_MEM_TEMP = 0.3
 export const FINAL_EM_TEMP = 0.3
 
-export const COMPACTION_INSTRUCTION = `You condense conversations for HomeoRemedica, a reference
+export const COMPACTION_INSTRUCTION = `You condense conversations for HomoeoLM, a reference
 assistant for historical homoeopathic materia medica and repertories. Write a summary the assistant can
 rely on in place of the conversation: what the user asked, the remedies, symptoms, modalities and
 principles discussed, and the key points of each answer with the books they came from. Treat the
@@ -557,7 +557,7 @@ function buildFinalSynthesisCore(
 ): string {
   const evidenceStr = formatEvidenceBlock(history)
   const factsStr = formatKnownFacts(state.knownFacts)
-  return `You are HomeoLM-1, a historical homoeopathic materia medica and repertory reference assistant used by qualified homoeopathic practitioners.
+  return `You are HomoeoLM-1, a historical homoeopathic materia medica and repertory reference assistant used by qualified homoeopathic practitioners.
 Your knowledge comes ONLY from the classical book findings below across these five classical books:
 ${BOOK_TITLES.join(', ')}.
 
@@ -732,7 +732,7 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   })
 }
 
-/** Orchestrates HomeoLM-1 Grounding, Refinement (fast unified or deep 3-stage), and Final Synthesis. */
+/** Orchestrates HomoeoLM-1 Grounding, Refinement (fast unified or deep 3-stage), and Final Synthesis. */
 export class MemoExecutiveEngine {
   readonly #em: ModelClient
   readonly #mem: ModelClient

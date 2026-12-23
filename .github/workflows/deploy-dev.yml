@@ -13,6 +13,6 @@ jobs:
   deploy:
     uses: ./.github/workflows/deploy.yml
     with:
-      project: homeoremedica-dev-1
-      workload_identity_provider: projects/119730286024/locations/global/workloadIdentityPools/github/providers/github
-      service_account: github-deployer@homeoremedica-dev-1.iam.gserviceaccount.com
+      project: homoeolm-dev
+      workload_identity_provider: projects/229691393363/locations/global/workloadIdentityPools/github/providers/github
+      service_account: github-deployer@homoeolm-dev.iam.gserviceaccount.com

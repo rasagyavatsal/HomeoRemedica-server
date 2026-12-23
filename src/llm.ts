@@ -189,7 +189,7 @@ export async function pingHealth(
       {
         method: 'GET',
         headers: {
-          'User-Agent': 'HomeoRemedica-HomeoLM/1.0',
+          'User-Agent': 'HomoeoLM/1.0',
           ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
         },
       },
@@ -256,7 +256,7 @@ export class OpenAIChatClient implements ModelClient {
     this.#label = label
     this.#headers = {
       'Content-Type': 'application/json',
-      'User-Agent': 'HomeoRemedica-HomeoLM/1.0',
+      'User-Agent': 'HomoeoLM/1.0',
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     }
     this.#fetch = fetchImpl

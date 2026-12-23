@@ -14,14 +14,14 @@ describe('settings', () => {
   let directory: string
 
   beforeEach(() => {
-    directory = mkdtempSync(join(tmpdir(), 'homeoremedica-'))
+    directory = mkdtempSync(join(tmpdir(), 'homoeolm-'))
   })
 
   afterEach(() => {
     rmSync(directory, { recursive: true, force: true })
   })
 
-  it('defaults to HomeoLM-1 models and reads provider keys', () => {
+  it('defaults to HomoeoLM-1 models and reads provider keys', () => {
     const settings = loadSettings(
       {
         OPENROUTER_API_KEY: 'openrouter-key',
@@ -44,23 +44,22 @@ describe('settings', () => {
       firebaseApiKey: undefined,
       firebaseAuthDomain: undefined,
       webOrigins: [],
-      minAndroidVersionCode: 0,
       dodoApiKey: undefined,
       dodoWebhookSecret: undefined,
       dodoProProductId: undefined,
       dodoEnvironment: 'test_mode',
-      billingReturnUrl: 'https://homeoremedica.com/billing',
+      billingReturnUrl: 'https://homoeolm.web.app/billing',
       proPriceLabel: '₹999 / month',
     })
   })
 
-  it('falls back to HOMEOLM_1_* variables and validates MEMO_PARAPHRASES', () => {
+  it('falls back to HOMOEOLM_1_* variables and validates MEMO_PARAPHRASES', () => {
     const settings = loadSettings(
       {
-        HOMEOLM_1_EM_MODEL: 'custom/em',
-        HOMEOLM_1_MEMORY_URL: 'https://cli-memo.example/v1',
-        HOMEOLM_1_MEMORY_API_KEY: 'cli-key',
-        HOMEOLM_1_MEMORY_MODEL: 'cli-mem',
+        HOMOEOLM_1_EM_MODEL: 'custom/em',
+        HOMOEOLM_1_MEMORY_URL: 'https://cli-memo.example/v1',
+        HOMOEOLM_1_MEMORY_API_KEY: 'cli-key',
+        HOMOEOLM_1_MEMORY_MODEL: 'cli-mem',
         MEMO_PARAPHRASES: '3',
       },
       directory,
@@ -91,16 +90,9 @@ describe('settings', () => {
   })
 
   it('reads the web origins as a comma-separated list', () => {
-    const settings = loadSettings({ WEB_ORIGINS: 'https://homeoremedica.com, https://homeoremedica.web.app,' }, directory)
+    const settings = loadSettings({ WEB_ORIGINS: 'https://homoeolm.web.app, https://homoeolm.com,' }, directory)
 
-    expect(settings.webOrigins).toEqual(['https://homeoremedica.com', 'https://homeoremedica.web.app'])
-  })
-
-  it('reads the oldest Android build the API serves', () => {
-    expect(loadSettings({ MIN_ANDROID_VERSION_CODE: '42' }, directory).minAndroidVersionCode).toBe(42)
-    for (const code of ['-1', '4.2', 'latest', '9999999999']) {
-      expect(() => loadSettings({ MIN_ANDROID_VERSION_CODE: code }, directory)).toThrow(/MIN_ANDROID_VERSION_CODE/)
-    }
+    expect(settings.webOrigins).toEqual(['https://homoeolm.web.app', 'https://homoeolm.com'])
   })
 
   it.each(['0', '8193', 'many', '12.5'])('rejects MEMO_MAX_OUTPUT_TOKENS=%s', (value) => {

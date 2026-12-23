@@ -47,7 +47,6 @@ describe('client config', () => {
 
     expect(await read(await app.request('/api/config'))).toEqual({
       auth: accounts.config,
-      minAndroidVersionCode: 0,
       billingEnabled: false,
     })
   })
@@ -57,7 +56,6 @@ describe('client config', () => {
 
     expect(await read(await app.request('/api/config'))).toEqual({
       auth: null,
-      minAndroidVersionCode: 0,
       billingEnabled: false,
     })
     const response = await app.request('/api/chats', { headers: { Authorization: 'Bearer token-alice' } })
@@ -504,14 +502,11 @@ describe('anonymous guest sessions', () => {
 })
 
 describe('chat sign-in requirement', () => {
-  it('requires a verified non-anonymous account for chat and compaction even without billing', async () => {
+  it('requires a verified non-anonymous account for chat even without billing', async () => {
     const accounts = fakeAccounts()
     const service = {
       async chat() {
-        return { answer: 'Answer', corpusVersion: 'homeolm-1', model: 'test', sources: [] }
-      },
-      async compact({ history }: { history: { role: 'user' | 'assistant'; content: string }[] }) {
-        return { summary: 'Summary', history: history.slice(-2) }
+        return { answer: 'Answer', corpusVersion: 'homoeolm-1', model: 'test', sources: [] }
       },
     }
     const app = createApp({ getService: async () => service, getAccounts: () => accounts }, { rateLimiter: null, totalRateLimiter: null })
@@ -526,19 +521,10 @@ describe('chat sign-in requirement', () => {
       })
 
     const chatBody = { message: 'Tell me about Bryonia' }
-    const compactBody = {
-      history: [
-        { role: 'user', content: 'Q1' },
-        { role: 'assistant', content: 'A1' },
-        { role: 'user', content: 'Q2' },
-        { role: 'assistant', content: 'A2' },
-      ],
-    }
 
     for (const [path, body] of [
       ['/api/warmup', {}],
       ['/api/chat', chatBody],
-      ['/api/chat/compact', compactBody],
     ] as const) {
       expect((await post(path, body)).status).toBe(401)
       expect((await post(path, body, 'token-guest1-anon')).status).toBe(403)
