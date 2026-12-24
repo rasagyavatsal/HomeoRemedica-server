@@ -478,6 +478,9 @@ describe('MemoExecutiveEngine', () => {
     expect(prompt).toContain('Q: Headache worse from motion?')
     expect(prompt).toContain('A: Bryonia is aggravated by motion.')
     expect(prompt).toContain('NEVER emit horizontal rules')
+    expect(prompt).toContain('educational historical reference assistant')
+    expect(prompt).not.toMatch(/\bpractitioner\b/i)
+    expect(prompt).not.toMatch(/\bclinical(?:ly)?\b/i)
   })
 
   it('coalesces concurrent warm() calls and keeps warmup alive if one caller aborts', async () => {
