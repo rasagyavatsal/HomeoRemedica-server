@@ -14,7 +14,7 @@ import {
   DEFAULT_MEMORY_MODEL,
   MemoExecutiveEngine,
   buildOpenRouterExtraBody,
-} from './homeolm.ts'
+} from './HomeoLM.ts'
 import { DEFAULT_OPENROUTER_BASE_URL, OpenAIChatClient, pingHealth } from './llm.ts'
 import { ChatService } from './service.ts'
 

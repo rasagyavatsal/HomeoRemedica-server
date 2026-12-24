@@ -153,7 +153,7 @@ function setup(options: { chatFailure?: Error | null } = {}) {
   const service: ChatHandler = {
     async chat(): Promise<ChatResponse> {
       if (options.chatFailure) throw options.chatFailure
-      return { answer: 'Answer', corpusVersion: 'homeolm-1', model: 'test', sources: [] }
+      return { answer: 'Answer', corpusVersion: 'HomeoLM-1', model: 'test', sources: [] }
     },
     async compact({ history }) {
       return { summary: 'Summary', history: history.slice(-2) }

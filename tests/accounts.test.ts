@@ -508,7 +508,7 @@ describe('chat sign-in requirement', () => {
     const accounts = fakeAccounts()
     const service = {
       async chat() {
-        return { answer: 'Answer', corpusVersion: 'homeolm-1', model: 'test', sources: [] }
+        return { answer: 'Answer', corpusVersion: 'HomeoLM-1', model: 'test', sources: [] }
       },
       async compact({ history }: { history: { role: 'user' | 'assistant'; content: string }[] }) {
         return { summary: 'Summary', history: history.slice(-2) }

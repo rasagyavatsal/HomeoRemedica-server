@@ -14,7 +14,7 @@ describe('settings', () => {
   let directory: string
 
   beforeEach(() => {
-    directory = mkdtempSync(join(tmpdir(), 'homeoremedica-'))
+    directory = mkdtempSync(join(tmpdir(), 'HomeoRemedica-'))
   })
 
   afterEach(() => {

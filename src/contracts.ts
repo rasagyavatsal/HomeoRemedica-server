@@ -96,7 +96,7 @@ export interface Citation {
 }
 
 /** The corpus every answer comes from. */
-export const CORPUS_VERSION = 'homeolm-1'
+export const CORPUS_VERSION = 'HomeoLM-1'
 
 export interface ChatResponse {
   answer: string

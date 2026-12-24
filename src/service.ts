@@ -13,7 +13,7 @@ import {
   MAX_TURN_CHARS,
 } from './contracts.ts'
 import { advanceHistory, shouldCompact } from './conversation.ts'
-import { type MemoAnswer, type SessionMemory, type SessionState, createSessionState } from './homeolm.ts'
+import { type MemoAnswer, type SessionMemory, type SessionState, createSessionState } from './HomeoLM.ts'
 import type { UsageSummary } from './llm.ts'
 
 export interface EngineUsageSnapshot {
@@ -191,7 +191,7 @@ export class ChatService {
       const usageAfter = this.#getUsage()
       console.info(
         JSON.stringify({
-          event: 'homeolm_chat',
+          event: 'HomeoLM_chat',
           mode: request.mode,
           elapsedMs: Date.now() - startedAt,
           booksCited: result.booksCited.length,

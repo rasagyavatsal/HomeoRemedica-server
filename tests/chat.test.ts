@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ChatRequestSchema, FeedbackSchema, MAX_GENERATED_ANSWER_CHARS, SavedChatSchema } from '../src/contracts.ts'
 import { advanceHistory } from '../src/conversation.ts'
 import { ProviderTimeoutError } from '../src/errors.ts'
-import type { MemoAnswer, SessionState } from '../src/homeolm.ts'
+import type { MemoAnswer, SessionState } from '../src/HomeoLM.ts'
 import { ChatService, type HomeoLMEngine } from '../src/service.ts'
 
 const request = (input: Record<string, unknown>) => ChatRequestSchema.parse(input)
@@ -80,7 +80,7 @@ it('passes mode and fresh per-request session state and emits empty sources', as
   ])
   expect(response).toEqual({
     answer: "Allen's Keynotes notes restlessness and thirst.",
-    corpusVersion: 'homeolm-1',
+    corpusVersion: 'HomeoLM-1',
     model: 'google/gemma-4-26b-a4b-it',
     sources: [],
   })

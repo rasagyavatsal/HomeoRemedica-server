@@ -14,7 +14,7 @@ import {
   isIdk,
   parseStreamedSynthesis,
   pickBestCandidates,
-} from '../src/homeolm.ts'
+} from '../src/HomeoLM.ts'
 import { extractJson, type ChatMessage, type ModelClient } from '../src/llm.ts'
 
 class ScriptedModel implements ModelClient {

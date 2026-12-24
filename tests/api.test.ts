@@ -28,7 +28,7 @@ class StubService implements ChatHandler {
     if (this.failure !== null) throw this.failure
     const response: ChatResponse = {
       answer: this.answer,
-      corpusVersion: 'homeolm-1',
+      corpusVersion: 'HomeoLM-1',
       model: 'google/gemma-4-26b-a4b-it',
       sources: [],
       ...(this.compacted && { compacted: this.compacted }),
@@ -134,7 +134,7 @@ it('forwards history and mode and returns no passage sources', async () => {
   expect(service.requests).toEqual([{ message: 'What about irritability?', history, mode: 'deep' }])
   expect(await read(response)).toEqual({
     answer: service.answer,
-    corpusVersion: 'homeolm-1',
+    corpusVersion: 'HomeoLM-1',
     model: 'google/gemma-4-26b-a4b-it',
     history: [...history, { role: 'user', content: 'What about irritability?' }, { role: 'assistant', content: service.answer }],
     sources: [],
