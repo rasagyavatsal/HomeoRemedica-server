@@ -1,6 +1,6 @@
 # HomeoRemedica API
 
-The API behind HomeoRemedica, powered by HomeoLM-1. It pairs an OpenRouter executive model with the fine-tuned Gemma 3 1B memory model served from Cloud Run to answer book lookups, remedy comparisons, and repertory queries across five classical homoeopathic texts by Allen, Boenninghausen, Boericke, Boger, and Kent. Historical reference only; not medical advice.
+The API behind HomeoRemedica, powered by HomeoLM-1. It pairs an OpenRouter executive model with the fine-tuned Gemma 3 1B memory model served from Cloud Run to answer case histories, remedy comparisons, and symptom queries across five classical homoeopathic texts by Allen, Boenninghausen, Boericke, Boger, and Kent. Historical reference only; not medical advice.
 
 The live API runs on Cloud Run in `asia-south1`, and the routes and request shapes live in [src/app.ts](src/app.ts) and [src/contracts.ts](src/contracts.ts). Clients can request `fast` mode for single-round refinement or `deep` mode for multi-round differential and cross-book verification, receiving streamed progress updates and markdown replies with books cited by name in prose rather than passage excerpts.
 

@@ -335,7 +335,7 @@ ${BOOK_TITLES.join(', ')}.
 Prior conversation:
 ${priorTurns}
 
-Prior accumulated clues from the conversation:
+Prior accumulated clinical clues:
 ${priorClues}
 
 Current user input:
@@ -345,12 +345,12 @@ Pre-detected named remedies (if any): ${JSON.stringify(namedRemedies)}
 
 Task — Stage 1 (Grounding):
 1. Classify the query into one of:
-   - "case_history" (multi-part symptom profile or study scenario)
+   - "case_history" (detailed patient history / multi-system case study)
    - "remedy_query" (explicitly asking about one or more named remedies or comparing remedies)
    - "single_symptom" (one isolated symptom or rubric without full modalities)
-   - "couple_symptoms" (2-4 symptoms without full context)
-   - "followup_reply" (answering earlier follow-up questions in an ongoing conversation)
-2. Extract ALL atomic clues (mentals, generals, thermals, time/weather/motion modalities, concomitants, sensations, locations).
+   - "couple_symptoms" (2-4 symptoms without full case context)
+   - "followup_reply" (answering earlier follow-up questions in an ongoing case)
+2. Extract ALL atomic clinical clues (mentals, generals, thermals, time/weather/motion modalities, concomitants, sensations, locations).
 3. Generate 3-5 atomic and 2-to-3-clue combination grounding questions${paraInstr} targeting the Memory Model across the 5 books.
    - If remedies are already named ("remedy_query"), ask directly about those remedies across Allen's Keynotes, Boericke's Materia Medica, Boger's Synoptic Key, Boenninghausen's Therapeutic Pocket Book, and Kent's Repertory.
    - Otherwise, ask open candidate-seeking questions ("Which homoeopathic remedies in Kent's Repertory or Allen's Keynotes have...?") without inventing facts.
@@ -444,7 +444,7 @@ export function buildStage2EntityPinningPrompt(
   const paraField = includeParaphrases ? '\n      "paraphrases": ["p1", "p2"],' : ''
 
   return `You are running Stage 2 (Remedy Differential Identification) in MeMo.
-Goal: narrow down the candidate homoeopathic remedies in the classical books matching the user's clues, keeping a ranked comparison (1 to 4 top contenders) rather than prematurely guessing.
+Goal: narrow down the candidate homoeopathic remedies matching the user's clinical clues, keeping a ranked differential (1 to 4 top contenders) rather than prematurely guessing.
 
 User query: "${query}"
 Accumulated clues: ${JSON.stringify(state.accumulatedClues)}
@@ -557,7 +557,7 @@ function buildFinalSynthesisCore(
 ): string {
   const evidenceStr = formatEvidenceBlock(history)
   const factsStr = formatKnownFacts(state.knownFacts)
-  return `You are HomeoLM-1, an educational historical reference assistant for five classical homoeopathic materia medica and repertory books.
+  return `You are HomeoLM-1, a historical homoeopathic materia medica and repertory reference assistant.
 Your knowledge comes ONLY from the classical book findings below across these five classical books:
 ${BOOK_TITLES.join(', ')}.
 
@@ -576,9 +576,9 @@ Instructions for synthesis:
 1. Ground every statement ONLY in the classical book findings above. If a finding says "I don't know" or the question asks for something absent from the 19th-century books (e.g., modern laboratory cutoffs, imaging, or dosing), explicitly state that the historical books do not record it; never fabricate book claims.
 2. Actively cite MULTIPLE books by name (e.g., Allen's Keynotes, Boericke's Materia Medica, Boger's Synoptic Key, Boenninghausen's Therapeutic Pocket Book, Kent's Repertory) wherever evidence exists.
 3. Synthesize how the books relate wherever multiple books offer evidence, noting where keynotes, modalities, and repertory grades converge, reinforce, or differ, without forcing a separate titled section for it.
-4. Historical reference only: do NOT diagnose, prescribe, recommend potencies or doses, give medical advice, or advise on treatment. Present what the classical books record neutrally so the reader can compare across texts.
-5. When the query is underspecified (a single symptom, a couple of symptoms, or an incomplete profile), ask 2 to 4 concise follow-up questions about classical book modalities (e.g., thermal state, time/weather/position modalities, thirst, mental state, concomitants) that separate the leading entries across the texts. Skip follow-up questions when the query is out of scope or already well specified unless genuinely useful modalities remain unconfirmed.
-6. Match the format, headings (if any), and length to the question; do NOT use a fixed template. For example, a simple lookup or abstention can be a brief paragraph, a remedy comparison can use short side-by-side notes or a compact table, a multi-symptom comparison can group by remedies or key themes, and follow-ups can be plain sentences or a short numbered list when warranted.
+4. Historical reference only: do NOT diagnose, prescribe, recommend potencies/doses, or give medical advice. Present the differential neutrally so the reader can compare.
+5. When the query is underspecified (a single symptom, a couple of symptoms, or an incomplete case history), ask 2 to 4 concise discriminating follow-up questions (e.g., thermal state, time/weather/position modalities, thirst, mental state, concomitants) that would separate the leading differential remedies. Skip follow-up questions when the query is out of scope or already well specified unless genuinely useful modalities remain unconfirmed.
+6. Match the format, headings (if any), and length to the question; do NOT use a fixed template. For example, a simple lookup or abstention can be a brief paragraph, a remedy comparison can use short side-by-side notes or a compact table, a case analysis can group by remedies or key themes, and follow-ups can be plain sentences or a short numbered list when warranted.
 7. Clean, readable reference prose: NEVER emit horizontal rules (\`---\`, \`***\`, \`___\`) or chains of dashes as separators, avoid unnecessary em-dash clutter (prefer commas, semicolons, colons, or short sentences), and NEVER mention internal retrieval terms such as "Round 1", "Stage 2", "MEM", "Memory Model", "Retrieved Notes", "retrieved notes", "provided notes", or "provided texts". Cite specific books directly by name (or write "Not recorded in the books" when absent).`
 }
 
