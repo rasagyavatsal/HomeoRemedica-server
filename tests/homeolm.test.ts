@@ -14,7 +14,7 @@ import {
   isIdk,
   parseStreamedSynthesis,
   pickBestCandidates,
-} from '../src/homoeolm.ts'
+} from '../src/homeolm.ts'
 import { extractJson, type ChatMessage, type ModelClient } from '../src/llm.ts'
 
 class ScriptedModel implements ModelClient {
@@ -51,7 +51,7 @@ class ScriptedModel implements ModelClient {
 }
 
 describe('books and text helpers', () => {
-  it('lists the five classical HomoeoLM-1 texts', () => {
+  it('lists the five classical HomeoLM-1 texts', () => {
     expect(BOOKS.map((book) => book.bookId)).toEqual([
       'allen_keynotes',
       'boenninghausen_tpb',

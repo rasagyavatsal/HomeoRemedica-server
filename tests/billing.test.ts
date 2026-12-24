@@ -110,7 +110,7 @@ const config: BillingConfig = {
   webhookSecret: 'whsec_test',
   proProductId: 'pdt_pro_monthly',
   environment: 'test_mode',
-  returnUrl: 'https://homoeolm-app.web.app/billing',
+  returnUrl: 'https://homeoremedica.com/billing',
   priceLabel: PRO_PRICE_LABEL,
 }
 
@@ -153,7 +153,10 @@ function setup(options: { chatFailure?: Error | null } = {}) {
   const service: ChatHandler = {
     async chat(): Promise<ChatResponse> {
       if (options.chatFailure) throw options.chatFailure
-      return { answer: 'Answer', corpusVersion: 'homoeolm-1', model: 'test', sources: [] }
+      return { answer: 'Answer', corpusVersion: 'homeolm-1', model: 'test', sources: [] }
+    },
+    async compact({ history }) {
+      return { summary: 'Summary', history: history.slice(-2) }
     },
   }
   const app = createApp(
@@ -186,14 +189,14 @@ describe('billing helpers', () => {
     expect(isProActive({ ...base, currentPeriodEnd: '2026-12-20T00:00:00.000Z' }, now)).toBe(false)
   })
 
-  it('uses plain wording for quota exceeded messages', () => {
+  it('uses plain non-linked text for quota exceeded messages', () => {
     const freeStatus = buildBillingStatus(null, { fastUsed: FREE_FAST_LIMIT, deepUsed: FREE_DEEP_LIMIT }, Date.now())
     const deepMsg = quotaExceededDetail('deep', freeStatus)
     const fastMsg = quotaExceededDetail('fast', freeStatus)
     expect(deepMsg).not.toMatch(/https?:\/\/|\/billing/i)
     expect(fastMsg).not.toMatch(/https?:\/\/|\/billing/i)
-    expect(deepMsg).toMatch(/Plans & billing/i)
-    expect(fastMsg).toMatch(/Plans & billing/i)
+    expect(deepMsg).toMatch(/visit homeoremedica\.com/i)
+    expect(fastMsg).toMatch(/visit homeoremedica\.com/i)
   })
 
   it('deduplicates webhooks and rejects stale events out of order', async () => {
@@ -455,6 +458,9 @@ describe('billing API and quota enforcement', () => {
         return new Promise<ChatResponse>((_resolve, reject) => {
           options?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
         })
+      },
+      async compact({ history }) {
+        return { summary: 'Summary', history: history.slice(-2) }
       },
     }
     const app = createApp(

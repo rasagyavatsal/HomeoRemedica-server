@@ -18,13 +18,13 @@ on:
     inputs:
       project:
         type: string
-        default: homoeolm-app
+        default: homeoremedica
       workload_identity_provider:
         type: string
-        default: projects/469295265384/locations/global/workloadIdentityPools/github/providers/github
+        default: projects/619837289655/locations/global/workloadIdentityPools/github/providers/github
       service_account:
         type: string
-        default: github-deployer@homoeolm-app.iam.gserviceaccount.com
+        default: github-deployer@homeoremedica.iam.gserviceaccount.com
 
 permissions:
   contents: read

@@ -1,4 +1,4 @@
-/** HTTP interface to the production HomoeoLM chat pipeline. */
+/** HTTP interface to the production HomeoRemedica chat pipeline. */
 
 import { type Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -33,6 +33,9 @@ import {
   CheckoutRequestSchema,
   type CheckoutResponse,
   type ClientConfig,
+  type CompactRequest,
+  CompactRequestSchema,
+  type CompactResponse,
   type PortalResponse,
   answerRatings,
   FeedbackSchema,
@@ -54,6 +57,7 @@ import {
 
 export interface ChatHandler {
   chat(request: ChatRequest, options?: ChatOptions): Promise<ChatResponse>
+  compact(request: CompactRequest, options?: { signal?: AbortSignal }): Promise<CompactResponse>
   warmup?(options?: { signal?: AbortSignal }): Promise<boolean>
 }
 
@@ -65,6 +69,8 @@ export interface AppDependencies {
   getBilling?: () => BillingService | null
   /** Origins of web pages served elsewhere that may call the API; none means same-origin only. */
   getWebOrigins?: () => readonly string[]
+  /** The oldest Android versionCode the API still serves; 0 or none serves every build. */
+  getMinAndroidVersionCode?: () => number
 }
 
 interface SignedIn {
@@ -112,6 +118,7 @@ export function productionDependencies({
     getAccounts: () => (accounts ??= loadAccounts(settings())),
     getBilling: () => (billing ??= loadBilling(settings())),
     getWebOrigins: () => (webOrigins ??= settings().webOrigins),
+    getMinAndroidVersionCode: () => settings().minAndroidVersionCode,
     getService() {
       // Share one in-flight build between concurrent requests. Conversation state stays in
       // the request and is never shared between browser sessions.
@@ -163,6 +170,7 @@ export function createApp(
   app.get('/api/config', (c) =>
     c.json({
       auth: dependencies.getAccounts?.()?.config ?? null,
+      minAndroidVersionCode: dependencies.getMinAndroidVersionCode?.() ?? 0,
       billingEnabled: Boolean(dependencies.getBilling?.()),
     } satisfies ClientConfig),
   )
@@ -400,12 +408,13 @@ export function createApp(
     },
   )
 
-  // Check the client first, so a client over its own limit does not use up everyone's.
+  // Check the client first, so a client over its own limit does not use up everyone's. A compaction
+  // asked for by itself costs a model call too, so it counts as a question.
   const limited = (client: RateLimiter | null, total: RateLimiter | null) =>
     createMiddleware(async (c, next) => {
       const limits = [
         [client, clientKey(clientAddress(c)), 'Too many questions in a short time. Please wait a minute and try again.'],
-        [total, 'all', 'HomoeoLM has answered all the questions it can for now. Please try again later.'],
+        [total, 'all', 'HomeoRemedica has answered all the questions it can for now. Please try again later.'],
       ] as const
       for (const [limiter, key, detail] of limits) {
         const retryAfter = limiter?.take(key)
@@ -445,6 +454,7 @@ export function createApp(
     }
   })
   app.post('/api/chat', requireVerifiedForChat, questionLimits)
+  app.post('/api/chat/compact', requireVerifiedForChat, questionLimits)
 
   app.post('/api/chat', async (c) => {
     const request = await readBody(c, ChatRequestSchema)
@@ -549,6 +559,26 @@ export function createApp(
       return c.json(complete(await service.chat(request, { signal: c.req.raw.signal })))
     } catch (error) {
       await releaseQuota()
+      if (c.req.raw.signal.aborted || isAbort(error)) return c.body(null, 499 as ContentfulStatusCode)
+      const { detail, status } = chatFailure(error)
+      return c.json({ detail }, status)
+    }
+  })
+
+  // Released Android builds compact a chat themselves before asking; newer clients leave it to `/api/chat`.
+  app.post('/api/chat/compact', async (c) => {
+    const request = await readBody(c, CompactRequestSchema)
+    if (request instanceof Response) return request
+
+    let service: ChatHandler
+    try {
+      service = await dependencies.getService()
+    } catch (error) {
+      return setupFailure(c, error, 'Failed to initialize production chat')
+    }
+    try {
+      return c.json(await service.compact(request, { signal: c.req.raw.signal }))
+    } catch (error) {
       if (c.req.raw.signal.aborted || isAbort(error)) return c.body(null, 499 as ContentfulStatusCode)
       const { detail, status } = chatFailure(error)
       return c.json({ detail }, status)

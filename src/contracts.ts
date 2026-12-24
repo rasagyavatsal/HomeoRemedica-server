@@ -30,12 +30,16 @@ export const ChatRequestSchema = z
       history: historySchema().default([]),
       summary: text('summary').optional(),
       mode: ChatModeSchema.default('fast'),
+      // Sent by Android 3.8.0 and older for a chat saved with confirmed symptoms, and ignored.
+      symptoms: z.unknown().optional(),
+      diseases: z.unknown().optional(),
     },
     { error: (issue) => (issue.code === 'unrecognized_keys' ? 'unexpected request field' : undefined) },
   )
   .refine((request) => contextChars(request.history, request.summary) <= MAX_HISTORY_CHARS, {
     error: `history must not exceed ${MAX_HISTORY_CHARS} characters`,
   })
+  .transform(({ symptoms: _symptoms, diseases: _diseases, ...request }) => request)
 
 function historySchema() {
   return z
@@ -49,14 +53,20 @@ function historySchema() {
 /** The latest exchange, which compaction keeps word for word so follow-ups still resolve. */
 export const KEPT_TURNS = 2
 
+/** `POST /api/chat/compact`: the context to condense into a summary. */
+export const CompactRequestSchema = z
+  .strictObject(
+    { history: historySchema(), summary: text('summary').optional() },
+    { error: (issue) => (issue.code === 'unrecognized_keys' ? 'unexpected request field' : undefined) },
+  )
+  .refine((request) => contextChars(request.history, request.summary) <= MAX_HISTORY_CHARS, {
+    error: `history must not exceed ${MAX_HISTORY_CHARS} characters`,
+  })
+  .refine((request) => request.history.length > KEPT_TURNS, { error: 'there is nothing to compact' })
+
 export type ChatTurn = z.output<typeof ChatTurnSchema>
 export type ChatRequest = z.output<typeof ChatRequestSchema>
-
-/** Context passed internally to condense an older portion of a chat into a summary. */
-export interface CompactRequest {
-  history: ChatTurn[]
-  summary?: string | undefined
-}
+export type CompactRequest = z.output<typeof CompactRequestSchema>
 
 export function historyChars(history: readonly ChatTurn[]): number {
   return history.reduce((total, turn) => total + turn.content.length, 0)
@@ -73,7 +83,7 @@ export interface BookSummary {
   author: string | null
 }
 
-/** Retained for compatibility with saved chats; HomoeoLM-1 returns none. */
+/** Retained for compatibility with saved chats and older clients; HomeoLM-1 returns none. */
 export interface Citation {
   id: string
   bookId: string
@@ -86,22 +96,22 @@ export interface Citation {
 }
 
 /** The corpus every answer comes from. */
-export const CORPUS_VERSION = 'homoeolm-1'
+export const CORPUS_VERSION = 'homeolm-1'
 
 export interface ChatResponse {
   answer: string
   corpusVersion: string
   model: string
-  /** Always empty for HomoeoLM-1. */
+  /** Always empty for HomeoLM-1; kept on the wire for older clients. */
   sources: readonly Citation[]
   /** The context a nearly full chat was condensed into before it was answered. */
   compacted?: CompactResponse
 }
 
 export interface ChatOptions {
-  /** Receives each stage label while HomoeoLM-1 retrieves and prepares the answer. */
+  /** Receives each stage label while HomeoLM-1 retrieves and prepares the answer. */
   onProgress?: ((stage: string) => void) | undefined
-  /** Receives the citation list (empty for HomoeoLM-1) before any answer text. */
+  /** Receives the citation list (empty for HomeoLM-1) before any answer text. */
   onSources?: ((sources: readonly Citation[]) => void) | undefined
   /** Receives each piece of answer text as it is generated. */
   onText?: ((text: string) => void) | undefined
@@ -120,7 +130,7 @@ export interface WebChatResponse extends Omit<ChatResponse, 'compacted'> {
   summary?: string
 }
 
-/** A chat's context once condensed. */
+/** A chat's context once condensed; also what `POST /api/chat/compact` answers released Android builds. */
 export interface CompactResponse {
   summary: string
   history: ChatTurn[]
@@ -138,6 +148,8 @@ export interface AuthConfig {
 /** `GET /api/config`: `auth` is null when this server has no accounts. */
 export interface ClientConfig {
   auth: AuthConfig | null
+  /** Android builds with a lower versionCode must update before they are used; 0 when none must. */
+  minAndroidVersionCode: number
   /** Whether paid subscriptions and monthly usage limits are active on this server. */
   billingEnabled: boolean
 }

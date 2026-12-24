@@ -1,4 +1,4 @@
-/** Build the production HomoeoLM-1 chat service. */
+/** Build the production HomeoLM-1 chat service. */
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,7 +14,7 @@ import {
   DEFAULT_MEMORY_MODEL,
   MemoExecutiveEngine,
   buildOpenRouterExtraBody,
-} from './homoeolm.ts'
+} from './homeolm.ts'
 import { DEFAULT_OPENROUTER_BASE_URL, OpenAIChatClient, pingHealth } from './llm.ts'
 import { ChatService } from './service.ts'
 
@@ -33,6 +33,8 @@ export interface Settings {
   firebaseAuthDomain: string | undefined
   /** Origins of web pages served elsewhere that may call the API. */
   webOrigins: string[]
+  /** The oldest Android versionCode the API still serves; 0 serves every build. */
+  minAndroidVersionCode: number
   /** Dodo Payments configuration; billing turns on once all three required values are set alongside Firebase. */
   dodoApiKey: string | undefined
   dodoWebhookSecret: string | undefined
@@ -64,12 +66,16 @@ export function loadSettings(
   if (!/^[123]$/.test(paraphrases)) {
     throw new ConfigurationError('MEMO_PARAPHRASES must be 1, 2, or 3')
   }
+  const minAndroidVersionCode = value('MIN_ANDROID_VERSION_CODE') ?? '0'
+  if (!/^\d{1,10}$/.test(minAndroidVersionCode) || +minAndroidVersionCode > 2_100_000_000) {
+    throw new ConfigurationError('MIN_ANDROID_VERSION_CODE must be an Android versionCode')
+  }
   const budgetRaw = (value('MEMO_BUDGET') ?? '').toLowerCase()
   const dodoEnvRaw = (value('DODO_ENV') ?? 'test_mode').toLowerCase()
   if (dodoEnvRaw !== 'test_mode' && dodoEnvRaw !== 'live_mode') {
     throw new ConfigurationError('DODO_ENV must be "test_mode" or "live_mode"')
   }
-  const billingReturnUrl = value('BILLING_RETURN_URL') ?? 'https://homoeolm-app.web.app/billing'
+  const billingReturnUrl = value('BILLING_RETURN_URL') ?? 'https://homeoremedica.com/billing'
   let parsedReturnUrl: URL
   try {
     parsedReturnUrl = new URL(billingReturnUrl)
@@ -81,10 +87,10 @@ export function loadSettings(
   }
   return {
     openrouterApiKey: value('OPENROUTER_API_KEY'),
-    executiveModel: value('MEMO_EM_MODEL') ?? value('HOMOEOLM_1_EM_MODEL') ?? DEFAULT_EXECUTIVE_MODEL,
-    memoryUrl: value('MEMO_MEMORY_URL') ?? value('HOMOEOLM_1_MEMORY_URL'),
-    memoryApiKey: value('MEMO_MEMORY_API_KEY') ?? value('HOMOEOLM_1_MEMORY_API_KEY'),
-    memoryModel: value('MEMO_MEMORY_MODEL') ?? value('HOMOEOLM_1_MEMORY_MODEL') ?? DEFAULT_MEMORY_MODEL,
+    executiveModel: value('MEMO_EM_MODEL') ?? value('HOMEOLM_1_EM_MODEL') ?? DEFAULT_EXECUTIVE_MODEL,
+    memoryUrl: value('MEMO_MEMORY_URL') ?? value('HOMEOLM_1_MEMORY_URL'),
+    memoryApiKey: value('MEMO_MEMORY_API_KEY') ?? value('HOMEOLM_1_MEMORY_API_KEY'),
+    memoryModel: value('MEMO_MEMORY_MODEL') ?? value('HOMEOLM_1_MEMORY_MODEL') ?? DEFAULT_MEMORY_MODEL,
     maxOutputTokens: Number(maxOutputTokens),
     paraphrases: Number(paraphrases),
     budget: budgetRaw === '1' || budgetRaw === 'true' || budgetRaw === 'yes',
@@ -92,6 +98,7 @@ export function loadSettings(
     firebaseApiKey: value('FIREBASE_API_KEY'),
     firebaseAuthDomain: value('FIREBASE_AUTH_DOMAIN'),
     webOrigins: (value('WEB_ORIGINS') ?? '').split(',').map((origin) => origin.trim()).filter(Boolean),
+    minAndroidVersionCode: Number(minAndroidVersionCode),
     dodoApiKey: value('DODO_API_KEY'),
     dodoWebhookSecret: value('DODO_WEBHOOK_SECRET'),
     dodoProProductId: value('DODO_PRO_PRODUCT_ID'),

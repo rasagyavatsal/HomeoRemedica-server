@@ -62,7 +62,7 @@ class ScriptedChat implements ChatHandler {
       await sleep(delay, undefined, { signal })
       onText?.(word)
     }
-    return { answer, corpusVersion: 'homoeolm-1', model: 'scripted', sources: SOURCES, ...(compacted && { compacted }) }
+    return { answer, corpusVersion: 'homeolm-1', model: 'scripted', sources: SOURCES, ...(compacted && { compacted }) }
   }
 
   async compact({ history, summary }: CompactRequest, { signal }: { signal?: AbortSignal } = {}): Promise<CompactResponse> {
@@ -106,7 +106,7 @@ const app = createApp(
 )
 
 const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: E2E_PORT }, (info) => {
-  console.log(`HomoeoLM e2e server: http://127.0.0.1:${info.port} (billing: ${billing ? 'enabled' : 'disabled'})`)
+  console.log(`HomeoRemedica e2e server: http://127.0.0.1:${info.port} (billing: ${billing ? 'enabled' : 'disabled'})`)
 })
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

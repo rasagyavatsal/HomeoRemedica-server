@@ -1,8 +1,8 @@
 {
-  "name": "homoeolm-server",
+  "name": "homeoremedica-server",
   "private": true,
   "version": "14.0.0",
-  "description": "HomoeoLM API",
+  "description": "HomeoRemedica API",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -14,7 +14,7 @@
     "test": "vitest run",
     "typecheck": "tsc",
     "check": "npm run typecheck && npm test",
-    "deploy": "gcloud run deploy homoeolm --source . --region asia-south1 --project ${GCP_PROJECT:-homoeolm-app} --max-instances 1",
+    "deploy": "gcloud run deploy homeoremedica --source . --region asia-south1 --project ${GCP_PROJECT:-homeoremedica} --max-instances 1",
     "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
   },
   "dependencies": {

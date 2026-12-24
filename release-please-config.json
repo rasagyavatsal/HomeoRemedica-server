@@ -6,7 +6,7 @@
   "packages": {
     ".": {
       "release-type": "node",
-      "package-name": "homoeolm-server"
+      "package-name": "homeoremedica-server"
     }
   }
 }

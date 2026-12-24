@@ -13,7 +13,7 @@ import {
   MAX_TURN_CHARS,
 } from './contracts.ts'
 import { advanceHistory, shouldCompact } from './conversation.ts'
-import { type MemoAnswer, type SessionMemory, type SessionState, createSessionState } from './homoeolm.ts'
+import { type MemoAnswer, type SessionMemory, type SessionState, createSessionState } from './homeolm.ts'
 import type { UsageSummary } from './llm.ts'
 
 export interface EngineUsageSnapshot {
@@ -21,7 +21,7 @@ export interface EngineUsageSnapshot {
   mem: UsageSummary
 }
 
-export interface HomoeoLMEngine {
+export interface HomeoLMEngine {
   readonly modelName: string
   warm?(signal?: AbortSignal): Promise<boolean>
   answer(
@@ -89,9 +89,9 @@ export function truncateWithEllipsis(text: string, maxChars: number): string {
   return `${text.slice(0, end).trimEnd()}…`
 }
 
-/** Own the HomoeoLM-1 chat, compaction, warmup, and bounded multi-turn session-state cache. */
+/** Own the HomeoLM-1 chat, compaction, warmup, and bounded multi-turn session-state cache. */
 export class ChatService {
-  readonly #engine: HomoeoLMEngine
+  readonly #engine: HomeoLMEngine
   readonly #getUsage: (() => EngineUsageSnapshot) | undefined
   readonly #sessions = new Map<string, CachedSession>()
   readonly #maxSessions: number
@@ -103,7 +103,7 @@ export class ChatService {
     maxSessions = DEFAULT_MAX_SESSIONS,
     sessionTtlMs = DEFAULT_SESSION_TTL_MS,
   }: {
-    engine: HomoeoLMEngine
+    engine: HomeoLMEngine
     getUsage?: (() => EngineUsageSnapshot) | undefined
     maxSessions?: number
     sessionTtlMs?: number
@@ -191,7 +191,7 @@ export class ChatService {
       const usageAfter = this.#getUsage()
       console.info(
         JSON.stringify({
-          event: 'homoeolm_chat',
+          event: 'homeolm_chat',
           mode: request.mode,
           elapsedMs: Date.now() - startedAt,
           booksCited: result.booksCited.length,

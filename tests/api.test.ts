@@ -6,6 +6,7 @@ import type {
   ChatOptions,
   ChatRequest,
   ChatResponse,
+  CompactRequest,
   CompactResponse,
 } from '../src/contracts.ts'
 import { ConfigurationError, ProviderError, ProviderTimeoutError, TokenExhaustionError } from '../src/errors.ts'
@@ -17,6 +18,7 @@ const INTERNAL = 'Something went wrong while preparing the answer. Please try ag
 
 class StubService implements ChatHandler {
   readonly requests: ChatRequest[] = []
+  readonly compactions: CompactRequest[] = []
   failure: unknown = null
   answer = "Historical reference only. Kent's Repertory lists irritability under Nux vomica."
   compacted: CompactResponse | undefined
@@ -26,7 +28,7 @@ class StubService implements ChatHandler {
     if (this.failure !== null) throw this.failure
     const response: ChatResponse = {
       answer: this.answer,
-      corpusVersion: 'homoeolm-1',
+      corpusVersion: 'homeolm-1',
       model: 'google/gemma-4-26b-a4b-it',
       sources: [],
       ...(this.compacted && { compacted: this.compacted }),
@@ -36,6 +38,12 @@ class StubService implements ChatHandler {
     onProgress?.('Synthesizing answer…')
     for (const word of this.answer.split(/(?<= )/)) onText?.(word)
     return response
+  }
+
+  async compact(request: CompactRequest): Promise<CompactResponse> {
+    this.compactions.push(request)
+    if (this.failure !== null) throw this.failure
+    return { summary: 'The user asked about Nux vomica.', history: request.history.slice(-2) }
   }
 
   warmed = true
@@ -103,7 +111,7 @@ it('health needs neither corpus nor provider configuration', async () => {
   expect(await read(response)).toEqual({ status: 'ok' })
 })
 
-it('books returns the five HomoeoLM-1 texts without initializing providers', async () => {
+it('books returns the five HomeoLM-1 texts without initializing providers', async () => {
   const { app } = setup({ getService: unexpected('listing books must not construct chat providers') })
 
   const response = await app.request('/api/books')
@@ -126,7 +134,7 @@ it('forwards history and mode and returns no passage sources', async () => {
   expect(service.requests).toEqual([{ message: 'What about irritability?', history, mode: 'deep' }])
   expect(await read(response)).toEqual({
     answer: service.answer,
-    corpusVersion: 'homoeolm-1',
+    corpusVersion: 'homeolm-1',
     model: 'google/gemma-4-26b-a4b-it',
     history: [...history, { role: 'user', content: 'What about irritability?' }, { role: 'assistant', content: service.answer }],
     sources: [],
@@ -290,6 +298,67 @@ describe('compaction', () => {
     expect((await read(await post({ message: 'New question?', history, summary: 'Earlier summary.' }))).summary).toBe('Earlier summary.')
     expect(await read(await post({ message: 'New question?', history }))).not.toHaveProperty('summary')
   })
+
+  const compact = (app: ReturnType<typeof setup>['app'], body: unknown, headers: Record<string, string> = {}) =>
+    app.request('/api/chat/compact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    })
+
+  it('returns the summary and the history to keep', async () => {
+    const { app, service } = setup()
+
+    const response = await compact(app, { history, summary: 'Earlier summary.' })
+
+    expect(response.status).toBe(200)
+    expect(service.compactions).toEqual([{ history, summary: 'Earlier summary.' }])
+    expect(await read(response)).toEqual({ summary: 'The user asked about Nux vomica.', history: history.slice(2) })
+  })
+
+  it.each([
+    { history: history.slice(2) },
+    { history: [] },
+    { history, summary: '  ' },
+    { history, unexpected: 'field' },
+  ])('rejects %j', async (payload) => {
+    const { app, service } = setup()
+
+    const response = await compact(app, payload)
+
+    expect(response.status).toBe(422)
+    expect(service.compactions).toEqual([])
+  })
+
+  it('has friendly failure details', async () => {
+    quiet()
+    const { app, service } = setup()
+    service.failure = new ProviderTimeoutError('private-secret')
+
+    const response = await compact(app, { history })
+
+    expect(response.status).toBe(504)
+    expect(await read(response)).toEqual({ detail: 'The request took too long. Please try again.' })
+  })
+
+  it('counts as a question against the rate limit', async () => {
+    const { app, post } = setup({}, new RateLimiter([{ limit: 1, windowMs: 60_000 }]))
+
+    expect((await post({ message: 'question' })).status).toBe(200)
+    const limited = await compact(app, { history })
+
+    expect(limited.status).toBe(429)
+    expect((await read(limited)).detail).toMatch(/Too many questions/)
+  })
+})
+
+it('ignores the symptoms and diseases older Android builds send', async () => {
+  const { service, post } = setup()
+
+  const response = await post({ message: 'question', symptoms: ['thirst'], diseases: ['fever'] })
+
+  expect(response.status).toBe(200)
+  expect(service.requests).toEqual([{ message: 'question', history: [], mode: 'fast' }])
 })
 
 describe('invalid requests are rejected before chat', () => {
@@ -335,7 +404,7 @@ describe('invalid requests are rejected before chat', () => {
 it.each<[Error, number, string]>([
   [new ProviderTimeoutError('private-secret'), 504, 'The request took too long. Please try again.'],
   [new DOMException('private-secret', 'TimeoutError'), 504, 'The request took too long. Please try again.'],
-  [new ProviderError('private-secret'), 502, 'HomoeoLM could not answer just now. Please try again shortly.'],
+  [new ProviderError('private-secret'), 502, 'HomeoRemedica could not answer just now. Please try again shortly.'],
   [new TokenExhaustionError(), 502, 'The answer was too long to finish. Try asking about fewer things at once.'],
 ])('%s failures have friendly details', async (failure, status, detail) => {
   quiet()
@@ -444,12 +513,12 @@ it('returns JSON 404s for unknown API routes', async () => {
 })
 
 describe('web origins', () => {
-  const ORIGIN = 'https://homoeolm-app.web.app'
+  const ORIGIN = 'https://homeoremedica.com'
   const app = (webOrigins: string[]) =>
     createApp({ getService: async () => new StubService(), getWebOrigins: () => webOrigins }, { rateLimiter: null })
 
   it('lets an allowed origin read the response', async () => {
-    const response = await app([ORIGIN, 'https://homoeolm.com']).request('/api/health', { headers: { Origin: ORIGIN } })
+    const response = await app([ORIGIN, 'https://homeoremedica.web.app']).request('/api/health', { headers: { Origin: ORIGIN } })
 
     expect(response.status).toBe(200)
     expect(response.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN)
@@ -511,11 +580,12 @@ describe('production dependencies', () => {
     firebaseApiKey: undefined,
     firebaseAuthDomain: undefined,
     webOrigins: [],
+    minAndroidVersionCode: 0,
     dodoApiKey: undefined,
     dodoWebhookSecret: undefined,
     dodoProProductId: undefined,
     dodoEnvironment: 'test_mode',
-    billingReturnUrl: 'https://homoeolm-app.web.app/billing',
+    billingReturnUrl: 'https://homeoremedica.com/billing',
     proPriceLabel: '₹999 / month',
   }
 
@@ -545,9 +615,16 @@ describe('production dependencies', () => {
   })
 
   it('reads the web origins from the settings', () => {
-    const dependencies = productionDependencies({ settings: () => ({ ...settings, webOrigins: ['https://homoeolm-app.web.app'] }) })
+    const dependencies = productionDependencies({ settings: () => ({ ...settings, webOrigins: ['https://homeoremedica.com'] }) })
 
-    expect(dependencies.getWebOrigins?.()).toEqual(['https://homoeolm-app.web.app'])
+    expect(dependencies.getWebOrigins?.()).toEqual(['https://homeoremedica.com'])
+  })
+
+  it('tells the Android app the oldest build the API serves', async () => {
+    const dependencies = productionDependencies({ settings: () => ({ ...settings, minAndroidVersionCode: 42 }) })
+    const response = await createApp({ ...dependencies, getAccounts: () => null }, { rateLimiter: null }).request('/api/config')
+
+    expect(await response.json()).toEqual({ auth: null, minAndroidVersionCode: 42, billingEnabled: false })
   })
 
   it('exposes POST /api/warmup and fails softly when unconfigured or failing', async () => {

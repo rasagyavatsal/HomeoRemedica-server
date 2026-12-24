@@ -220,15 +220,15 @@ export function disabledBillingStatus(priceLabel = PRO_PRICE_LABEL): BillingStat
   }
 }
 
-/** Plain message shown when a user reaches their monthly plan quota. */
+/** Plain, non-linked wording safe under Google Play's consumption-only Payments policy. */
 export function quotaExceededDetail(mode: ChatMode, status: BillingStatus): string {
   if (status.plan === 'pro') {
     return `You've used all ${PRO_DEEP_LIMIT} Deep analyses for this billing period. Fast questions remain available.`
   }
   if (mode === 'deep') {
-    return `You've used all ${FREE_DEEP_LIMIT} free Deep analyses for this month. Upgrade to Pro in Plans & billing to continue.`
+    return `You've used all ${FREE_DEEP_LIMIT} free Deep analyses for this month. To upgrade to Pro, visit homeoremedica.com and sign in with the same account.`
   }
-  return `You've used all ${FREE_FAST_LIMIT} free Fast questions for this month. Upgrade to Pro in Plans & billing to continue.`
+  return `You've used all ${FREE_FAST_LIMIT} free Fast questions for this month. To upgrade to Pro, visit homeoremedica.com and sign in with the same account.`
 }
 
 function normalizeStatus(raw: unknown): SubscriptionStatus {
