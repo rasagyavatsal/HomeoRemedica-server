@@ -422,30 +422,24 @@ describe('account deletion', () => {
 })
 
 describe('anonymous guest sessions', () => {
-  it('saves chats and ratings for an anonymous session', async () => {
+  it('rejects anonymous sessions across chat, feedback, and account deletion routes', async () => {
     const { request } = setup()
 
-    expect((await request('PUT', '/api/chats/chat-1', { user: 'guest1-anon', body: chat('Guest question', 1_000) })).status).toBe(200)
-    expect((await request('PUT', '/api/feedback/chat-1-1', { user: 'guest1-anon', body: feedback() })).status).toBe(204)
-
-    expect(await read(await request('GET', '/api/chats', { user: 'guest1-anon' }))).toEqual({
-      chats: [{ id: 'chat-1', title: 'Guest question', updatedAt: 1_000 }],
-    })
-    expect((await read(await request('GET', '/api/chats/chat-1/feedback', { user: 'guest1-anon' }))).ratings[1]?.answer).toBe('up')
+    expect((await request('GET', '/api/chats', { user: 'guest1-anon' })).status).toBe(403)
+    expect((await request('GET', '/api/chats/chat-1', { user: 'guest1-anon' })).status).toBe(403)
+    expect((await request('PUT', '/api/chats/chat-1', { user: 'guest1-anon', body: chat('Guest question', 1_000) })).status).toBe(403)
+    expect((await request('DELETE', '/api/chats/chat-1', { user: 'guest1-anon' })).status).toBe(403)
+    expect((await request('DELETE', '/api/chats', { user: 'guest1-anon' })).status).toBe(403)
+    expect((await request('GET', '/api/chats/chat-1/feedback', { user: 'guest1-anon' })).status).toBe(403)
+    expect((await request('PUT', '/api/feedback/chat-1-1', { user: 'guest1-anon', body: feedback() })).status).toBe(403)
+    expect((await request('DELETE', '/api/account', { user: 'guest1-anon' })).status).toBe(403)
   })
 
-  it('shares rate limits across anonymous sessions from the same client', async () => {
-    const { request } = setup(null, new RateLimiter([{ limit: 1, windowMs: 60_000 }]))
-
-    expect((await request('PUT', '/api/feedback/chat-1-1', { user: 'guest1-anon', body: feedback() })).status).toBe(204)
-    expect((await request('PUT', '/api/feedback/chat-1-1', { user: 'guest2-anon', body: feedback() })).status).toBe(429)
-  })
-
-  it('merges an anonymous session’s chats and ratings into a verified account and removes the guest', async () => {
+  it('merges a legacy anonymous session’s chats and ratings into a verified account and removes the guest', async () => {
     const { request, accounts } = setup()
-    await request('PUT', '/api/chats/guest-chat', { user: 'guest1-anon', body: chat('Guest question', 2_000) })
-    await request('PUT', '/api/chats/shared-chat', { user: 'guest1-anon', body: chat('Guest copy', 1_000) })
-    await request('PUT', '/api/feedback/guest-chat-1', { user: 'guest1-anon', body: feedback({ comment: 'Helpful' }) })
+    await accounts.chats.put('guest1', 'guest-chat', chat('Guest question', 2_000))
+    await accounts.chats.put('guest1', 'shared-chat', chat('Guest copy', 1_000))
+    await accounts.feedback.put('guest1', 'guest-chat-1', feedback({ comment: 'Helpful' }))
     await request('PUT', '/api/chats/shared-chat', { user: 'alice', body: chat('Alice copy', 3_000) })
 
     const merged = await request('POST', '/api/account/merge', {
@@ -467,7 +461,7 @@ describe('anonymous guest sessions', () => {
 
   it('rejects concurrent merges of the same anonymous session so chats move only once', async () => {
     const { request, accounts } = setup()
-    await request('PUT', '/api/chats/guest-chat', { user: 'guest1-anon', body: chat('Guest question', 2_000) })
+    await accounts.chats.put('guest1', 'guest-chat', chat('Guest question', 2_000))
 
     const originalMoveAll = accounts.chats.moveAll.bind(accounts.chats)
     let release!: () => void
@@ -545,5 +539,16 @@ describe('chat sign-in requirement', () => {
       expect((await post(path, body, 'token-alice-unverified')).status).toBe(403)
       expect((await post(path, body, 'token-alice')).status).toBe(200)
     }
+
+    // Revoked / deleted accounts cannot reuse cached ID tokens for chat, compaction, or warmup.
+    await accounts.deleteUser('alice')
+    for (const [path, body] of [
+      ['/api/warmup', {}],
+      ['/api/chat', chatBody],
+      ['/api/chat/compact', compactBody],
+    ] as const) {
+      expect((await post(path, body, 'token-alice')).status).toBe(401)
+    }
+    expect(accounts.authChecks.every(Boolean)).toBe(true)
   })
 })

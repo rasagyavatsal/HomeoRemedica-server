@@ -19,6 +19,7 @@ import {
   isProActive,
   periodFor,
   quotaExceededDetail,
+  usageIdentityKey,
 } from './billing.ts'
 import { type Settings, buildService, loadAccounts, loadBilling, loadSettings } from './runtime.ts'
 import {
@@ -200,15 +201,18 @@ export function createApp(
   })
 
   app.get('/api/chats', signedIn, async (c) => {
+    if (c.var.anonymous) return c.json({ detail: 'Sign in with Google or a verified email address to view chats.' }, 403)
     return c.json({ chats: await c.var.accounts.chats.list(c.var.userId) } satisfies ChatList)
   })
 
   app.delete('/api/chats', signedInWrite, async (c) => {
+    if (c.var.anonymous) return c.json({ detail: 'Sign in with Google or a verified email address to manage chats.' }, 403)
     await c.var.accounts.chats.deleteAll(c.var.userId)
     return c.body(null, 204)
   })
 
   app.get('/api/chats/:id', signedIn, chatId, async (c) => {
+    if (c.var.anonymous) return c.json({ detail: 'Sign in with Google or a verified email address to view chats.' }, 403)
     const chat = await c.var.accounts.chats.get(c.var.userId, c.req.param('id'))
     return chat ? c.json(chat) : c.json({ detail: 'Chat not found.' }, 404)
   })
@@ -219,10 +223,9 @@ export function createApp(
     chatId,
     bodyLimit({ maxSize: MAX_SAVED_CHAT_BYTES, onError: (c) => c.json({ detail: 'This chat is too long to save.' }, 413) }),
     async (c) => {
-      // Only a verified email or an anonymous guest session can save; unverified email sign-ups must verify first.
-      if (!c.var.verified && !c.var.anonymous) return c.json({ detail: 'Verify your email address to save chats to your account.' }, 403)
-      // Anonymous sessions share a limit by client address so minting new guest UIDs cannot multiply the limit.
-      const limitKey = c.var.anonymous ? `anon:${clientKey(clientAddress(c))}` : c.var.userId
+      if (c.var.anonymous) return c.json({ detail: 'Sign in with Google or a verified email address to save chats.' }, 403)
+      if (!c.var.verified) return c.json({ detail: 'Verify your email address to save chats to your account.' }, 403)
+      const limitKey = c.var.userId
       const retryAfter = saveRateLimiter?.wait(limitKey)
       if (retryAfter !== undefined) {
         c.header('Retry-After', String(retryAfter))
@@ -241,12 +244,14 @@ export function createApp(
   )
 
   app.get('/api/chats/:id/feedback', signedIn, chatId, async (c) => {
+    if (c.var.anonymous) return c.json({ detail: 'Sign in with Google or a verified email address to view ratings.' }, 403)
     const saved = await c.var.accounts.feedback.list(c.var.userId, c.req.param('id'))
     const ratings = Object.fromEntries([...saved].map(([messageId, feedback]) => [messageId, answerRatings(feedback)]))
     return c.json({ ratings } satisfies ChatRatings)
   })
 
   app.delete('/api/chats/:id', signedInWrite, chatId, async (c) => {
+    if (c.var.anonymous) return c.json({ detail: 'Sign in with Google or a verified email address to manage chats.' }, 403)
     const id = c.req.param('id')
     await c.var.accounts.chats.delete(c.var.userId, id)
     await c.var.accounts.feedback.deleteForChat(c.var.userId, id)
@@ -261,9 +266,9 @@ export function createApp(
     async (c) => {
       const id = c.req.param('id')
       if (!CHAT_ID.test(id)) return c.json({ detail: 'Not Found' }, 404)
-      // As with saving, verified emails and anonymous guest sessions can rate; unverified email sign-ups must verify first.
-      if (!c.var.verified && !c.var.anonymous) return c.json({ detail: 'Verify your email address to rate answers.' }, 403)
-      const limitKey = c.var.anonymous ? `anon:${clientKey(clientAddress(c))}` : c.var.userId
+      if (c.var.anonymous) return c.json({ detail: 'Sign in with Google or a verified email address to rate answers.' }, 403)
+      if (!c.var.verified) return c.json({ detail: 'Verify your email address to rate answers.' }, 403)
+      const limitKey = c.var.userId
       const retryAfter = feedbackRateLimiter?.take(limitKey)
       if (retryAfter !== undefined) {
         c.header('Retry-After', String(retryAfter))
@@ -309,6 +314,7 @@ export function createApp(
 
   // Delete the chats first, so a failure leaves an account the user can still sign in to.
   app.delete('/api/account', signedInWrite, async (c) => {
+    if (c.var.anonymous) return c.json({ detail: 'Sign in with Google or a verified email address to delete an account.' }, 403)
     const billing = dependencies.getBilling?.() ?? null
     if (billing) await billing.store.deleteCustomerLinks(c.var.userId)
     await c.var.accounts.chats.deleteAll(c.var.userId)
@@ -325,7 +331,8 @@ export function createApp(
     const now = Date.now()
     const record = await billing.store.getBilling(c.var.userId)
     const period = periodFor(record, now)
-    const usage = await billing.store.getUsage(c.var.userId, period.key)
+    const identityKey = isProActive(record, now) ? null : usageIdentityKey(c.var.email)
+    const usage = await billing.store.getUsage(c.var.userId, period.key, identityKey)
     return c.json(buildBillingStatus(record, usage, now, billing.config.priceLabel))
   })
 
@@ -424,9 +431,9 @@ export function createApp(
       }
       await next()
     })
-  // Chat and compaction always require a verified signed-in account when accounts are configured
-  // (and fail closed if billing is enabled without accounts).
-  const requireVerifiedForChat = createMiddleware<{ Variables: { userId?: string } }>(async (c, next) => {
+  // Chat and compaction always require a verified, non-revoked signed-in account when accounts are
+  // configured (and fail closed if billing is enabled without accounts).
+  const requireVerifiedForChat = createMiddleware<{ Variables: { userId?: string; email?: string | null } }>(async (c, next) => {
     const accounts = dependencies.getAccounts?.() ?? null
     const billing = dependencies.getBilling?.() ?? null
     if (!accounts) {
@@ -434,12 +441,13 @@ export function createApp(
       return next()
     }
     const token = c.req.header('Authorization')?.match(/^Bearer (\S+)$/)?.[1]
-    const user = token ? await accounts.user(token) : undefined
+    const user = token ? await accounts.user(token, { checkRevoked: true }) : undefined
     if (!user) return c.json({ detail: 'Please sign in to ask questions.' }, 401)
     if (!user.verified || user.anonymous) {
       return c.json({ detail: 'Sign in with Google or a verified email address to ask questions.' }, 403)
     }
     c.set('userId', user.id)
+    c.set('email', user.email ?? null)
     await next()
   })
 
@@ -469,9 +477,16 @@ export function createApp(
 
     const billing = dependencies.getBilling?.() ?? null
     const billedUserId = billing ? (c.get('userId' as never) as string | undefined) : undefined
+    const billedEmail = billing ? (c.get('email' as never) as string | null | undefined) : undefined
     let reservation: QuotaReservation | undefined
     if (billing && billedUserId) {
-      const reserved = await billing.store.reserve(billedUserId, request.mode, Date.now(), billing.config.priceLabel)
+      const reserved = await billing.store.reserve(
+        billedUserId,
+        request.mode,
+        Date.now(),
+        billing.config.priceLabel,
+        billedEmail ?? null,
+      )
       if (!reserved.allowed) {
         return c.json(
           {
@@ -576,9 +591,41 @@ export function createApp(
     } catch (error) {
       return setupFailure(c, error, 'Failed to initialize production chat')
     }
+
+    const billing = dependencies.getBilling?.() ?? null
+    const billedUserId = billing ? (c.get('userId' as never) as string | undefined) : undefined
+    const billedEmail = billing ? (c.get('email' as never) as string | null | undefined) : undefined
+    let reservation: QuotaReservation | undefined
+    if (billing && billedUserId) {
+      const reserved = await billing.store.reserve(
+        billedUserId,
+        'fast',
+        Date.now(),
+        billing.config.priceLabel,
+        billedEmail ?? null,
+      )
+      if (!reserved.allowed) {
+        return c.json(
+          {
+            detail: quotaExceededDetail('fast', reserved.status),
+            code: 'quota_exceeded',
+            mode: 'fast',
+            billing: reserved.status,
+          },
+          402,
+        )
+      }
+      reservation = reserved.reservation
+    }
+
     try {
       return c.json(await service.compact(request, { signal: c.req.raw.signal }))
     } catch (error) {
+      if (billing && billedUserId && reservation) {
+        await billing.store.release(billedUserId, reservation).catch((releaseError: unknown) => {
+          console.error('Failed to release quota reservation', releaseError)
+        })
+      }
       if (c.req.raw.signal.aborted || isAbort(error)) return c.body(null, 499 as ContentfulStatusCode)
       const { detail, status } = chatFailure(error)
       return c.json({ detail }, status)

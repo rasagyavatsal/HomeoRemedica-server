@@ -147,7 +147,14 @@ export class MemoryFeedbackStore implements FeedbackStore {
 export function fakeAccounts(
   chats = new MemoryChatStore(),
   feedback = new MemoryFeedbackStore(),
-): Accounts & { chats: MemoryChatStore; feedback: MemoryFeedbackStore; deleted: string[]; authChecks: boolean[] } {
+  emails: Record<string, string> = {},
+): Accounts & {
+  chats: MemoryChatStore
+  feedback: MemoryFeedbackStore
+  deleted: string[]
+  authChecks: boolean[]
+  emails: Record<string, string>
+} {
   const deleted: string[] = []
   const authChecks: boolean[] = []
   return {
@@ -156,17 +163,19 @@ export function fakeAccounts(
     feedback,
     deleted,
     authChecks,
+    emails,
     async user(idToken, options) {
       authChecks.push(options?.checkRevoked === true)
       const match = idToken.match(/^token-(.+?)(?:-(unverified|anon))?$/)
       if (!match) return undefined
       const kind = match[2]
       const id = match[1]!
+      if (options?.checkRevoked && deleted.includes(id)) return undefined
       return {
         id,
         verified: !kind,
         anonymous: kind === 'anon',
-        email: kind === 'anon' ? null : `${id}@example.com`,
+        email: kind === 'anon' ? null : (emails[id] ?? `${id}@example.com`),
         name: kind === 'anon' ? null : id,
       }
     },

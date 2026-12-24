@@ -13,9 +13,11 @@ import {
   type UsageCounts,
   applyDodoWebhookEvent,
   buildBillingStatus,
+  canonicalEmail,
   isProActive,
   periodFor,
   quotaExceededDetail,
+  usageIdentityKey,
 } from '../src/billing.ts'
 import { FREE_DEEP_LIMIT, FREE_FAST_LIMIT, PRO_DEEP_LIMIT, PRO_PRICE_LABEL, type ChatMode, type ChatResponse } from '../src/contracts.ts'
 import { ProviderError } from '../src/errors.ts'
@@ -24,6 +26,7 @@ import { fakeAccounts } from './fakes.ts'
 class MemoryBillingStore implements BillingStore {
   readonly billing = new Map<string, BillingRecord>()
   readonly usage = new Map<string, UsageCounts>()
+  readonly identityUsage = new Map<string, UsageCounts>()
   readonly customers = new Map<string, string>()
   readonly webhooks = new Set<string>()
 
@@ -31,38 +34,76 @@ class MemoryBillingStore implements BillingStore {
     return `${userId}:${periodKey}`
   }
 
+  #identityKey(identityKey: string, periodKey: string) {
+    return `${identityKey}:${periodKey}`
+  }
+
   async getBilling(userId: string) {
     return this.billing.get(userId) ?? null
   }
 
-  async getUsage(userId: string, periodKey: string) {
-    return this.usage.get(this.#usageKey(userId, periodKey)) ?? { fastUsed: 0, deepUsed: 0 }
+  async getUsage(userId: string, periodKey: string, identityKey: string | null = null) {
+    const user = this.usage.get(this.#usageKey(userId, periodKey)) ?? { fastUsed: 0, deepUsed: 0 }
+    const identity = identityKey ? (this.identityUsage.get(this.#identityKey(identityKey, periodKey)) ?? { fastUsed: 0, deepUsed: 0 }) : { fastUsed: 0, deepUsed: 0 }
+    return {
+      fastUsed: Math.max(user.fastUsed, identity.fastUsed),
+      deepUsed: Math.max(user.deepUsed, identity.deepUsed),
+    }
   }
 
-  async reserve(userId: string, mode: ChatMode, now: number, priceLabel: string): Promise<ReserveResult> {
+  async reserve(
+    userId: string,
+    mode: ChatMode,
+    now: number,
+    priceLabel: string,
+    email: string | null = null,
+  ): Promise<ReserveResult> {
     const record = this.billing.get(userId) ?? null
+    const pro = isProActive(record, now)
     const period = periodFor(record, now)
+    const identityKey = pro ? null : usageIdentityKey(email)
     const key = this.#usageKey(userId, period.key)
-    const current = this.usage.get(key) ?? { fastUsed: 0, deepUsed: 0 }
+    const idKey = identityKey ? this.#identityKey(identityKey, period.key) : null
+    const userCurrent = this.usage.get(key) ?? { fastUsed: 0, deepUsed: 0 }
+    const idCurrent = idKey ? (this.identityUsage.get(idKey) ?? { fastUsed: 0, deepUsed: 0 }) : { fastUsed: 0, deepUsed: 0 }
+    const current = {
+      fastUsed: Math.max(userCurrent.fastUsed, idCurrent.fastUsed),
+      deepUsed: Math.max(userCurrent.deepUsed, idCurrent.deepUsed),
+    }
     const status = buildBillingStatus(record, current, now, priceLabel)
     const limit = mode === 'deep' ? status.usage.deepLimit : status.usage.fastLimit
     const used = mode === 'deep' ? current.deepUsed : current.fastUsed
     if (limit !== null && used >= limit) return { allowed: false, status }
     const next = mode === 'deep' ? { ...current, deepUsed: current.deepUsed + 1 } : { ...current, fastUsed: current.fastUsed + 1 }
     this.usage.set(key, next)
-    return { allowed: true, reservation: { periodKey: period.key, mode }, status: buildBillingStatus(record, next, now, priceLabel) }
+    if (idKey) this.identityUsage.set(idKey, next)
+    return {
+      allowed: true,
+      reservation: { periodKey: period.key, mode, identityKey },
+      status: buildBillingStatus(record, next, now, priceLabel),
+    }
   }
 
   async release(userId: string, reservation: QuotaReservation) {
-    const key = this.#usageKey(userId, reservation.periodKey)
-    const current = this.usage.get(key)
-    if (!current) return
-    this.usage.set(
-      key,
+    const decrement = (current: UsageCounts): UsageCounts =>
       reservation.mode === 'deep'
         ? { ...current, deepUsed: Math.max(0, current.deepUsed - 1) }
-        : { ...current, fastUsed: Math.max(0, current.fastUsed - 1) },
-    )
+        : { ...current, fastUsed: Math.max(0, current.fastUsed - 1) }
+    const key = this.#usageKey(userId, reservation.periodKey)
+    const current = this.usage.get(key)
+    if (current) this.usage.set(key, decrement(current))
+    if (reservation.identityKey) {
+      const idKey = this.#identityKey(reservation.identityKey, reservation.periodKey)
+      const idCurrent = this.identityUsage.get(idKey)
+      if (idCurrent) this.identityUsage.set(idKey, decrement(idCurrent))
+    }
+  }
+
+  deleteUserDocs(userId: string) {
+    this.billing.delete(userId)
+    for (const key of [...this.usage.keys()]) {
+      if (key.startsWith(`${userId}:`)) this.usage.delete(key)
+    }
   }
 
   async linkCustomer(userId: string, customerId: string) {
@@ -137,8 +178,8 @@ function subEvent(
   } as unknown as UnwrapWebhookEvent
 }
 
-function setup(options: { chatFailure?: Error | null } = {}) {
-  const accounts = fakeAccounts()
+function setup(options: { chatFailure?: Error | null; emails?: Record<string, string> } = {}) {
+  const accounts = fakeAccounts(undefined, undefined, options.emails)
   const store = new MemoryBillingStore()
   let nextEvent: UnwrapWebhookEvent | Error = subEvent('subscription.active')
   const dodo: DodoClient = {
@@ -156,6 +197,7 @@ function setup(options: { chatFailure?: Error | null } = {}) {
       return { answer: 'Answer', corpusVersion: 'HomeoLM-1', model: 'test', sources: [] }
     },
     async compact({ history }) {
+      if (options.chatFailure) throw options.chatFailure
       return { summary: 'Summary', history: history.slice(-2) }
     },
   }
@@ -197,6 +239,15 @@ describe('billing helpers', () => {
     expect(fastMsg).not.toMatch(/https?:\/\/|\/billing/i)
     expect(deepMsg).toMatch(/visit homeoremedica\.com/i)
     expect(fastMsg).toMatch(/visit homeoremedica\.com/i)
+  })
+
+  it('normalizes canonical email identities across case, +tags, and Gmail dots/domains', () => {
+    expect(canonicalEmail('  Alice.Smith+promo@GoogleMail.com ')).toBe('alicesmith@gmail.com')
+    expect(canonicalEmail('alicesmith@gmail.com')).toBe('alicesmith@gmail.com')
+    expect(canonicalEmail('First.Last+alias@Example.org')).toBe('first.last@example.org')
+    expect(usageIdentityKey('Alice.Smith+1@gmail.com')).toBe(usageIdentityKey('alicesmith@googlemail.com'))
+    expect(usageIdentityKey('  ')).toBeNull()
+    expect(usageIdentityKey(null)).toBeNull()
   })
 
   it('deduplicates webhooks and rejects stale events out of order', async () => {
@@ -494,5 +545,74 @@ describe('billing API and quota enforcement', () => {
 
     expect(await runAbort(false)).toBe(0)
     expect(await runAbort(true)).toBe(1)
+  })
+
+  it('persists Free monthly usage across account deletion and Gmail dot/+tag aliases', async () => {
+    const { app, store } = setup({
+      emails: {
+        uid1: 'Alice.Smith@gmail.com',
+        uid2: 'alicesmith+retry@googlemail.com',
+      },
+    })
+    const ask = (mode: ChatMode, token: string) =>
+      app.request('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ message: 'Tell me about Pulsatilla', mode }),
+      })
+
+    expect((await ask('deep', 'token-uid1')).status).toBe(200)
+    expect((await ask('deep', 'token-uid1')).status).toBe(200)
+    expect((await ask('deep', 'token-uid1')).status).toBe(402)
+
+    // Delete uid1 (including its per-user usage docs, matching Firestore recursiveDelete).
+    expect((await app.request('/api/account', { method: 'DELETE', headers: { Authorization: 'Bearer token-uid1' } })).status).toBe(204)
+    store.deleteUserDocs('uid1')
+
+    // Old token for deleted uid1 is rejected immediately via checkRevoked.
+    expect((await ask('fast', 'token-uid1')).status).toBe(401)
+
+    // Signing back up under a new UID with a Gmail alias keeps the monthly usage count.
+    const status = await read(await app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-uid2' } }))
+    expect(status.usage.deepUsed).toBe(2)
+    expect((await ask('deep', 'token-uid2')).status).toBe(402)
+    // Unused Fast allowance still remains available.
+    expect((await ask('fast', 'token-uid2')).status).toBe(200)
+  })
+
+  it('enforces Free Fast quota on /api/chat/compact and releases on failure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const compactBody = {
+      history: [
+        { role: 'user', content: 'Q1' },
+        { role: 'assistant', content: 'A1' },
+        { role: 'user', content: 'Q2' },
+        { role: 'assistant', content: 'A2' },
+      ],
+    }
+    const { app } = setup()
+    const compact = () =>
+      app.request('/api/chat/compact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-alice' },
+        body: JSON.stringify(compactBody),
+      })
+
+    for (let i = 0; i < FREE_FAST_LIMIT; i++) {
+      expect((await compact()).status).toBe(200)
+    }
+    expect((await compact()).status).toBe(402)
+
+    const failed = setup({ chatFailure: new ProviderError('boom') })
+    const failedRes = await failed.app.request('/api/chat/compact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-alice' },
+      body: JSON.stringify(compactBody),
+    })
+    expect(failedRes.status).toBe(502)
+    const afterFailure = await read(
+      await failed.app.request('/api/billing/status', { headers: { Authorization: 'Bearer token-alice' } }),
+    )
+    expect(afterFailure.usage.fastUsed).toBe(0)
   })
 })

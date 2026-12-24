@@ -1,5 +1,7 @@
 /** Dodo Payments billing, Firestore subscription entitlements, and monthly usage quotas. */
 
+import { createHash } from 'node:crypto'
+
 import DodoPayments from 'dodopayments'
 import type { UnwrapWebhookEvent } from 'dodopayments/resources/webhooks/webhooks.js'
 import { type App, getApps, initializeApp } from 'firebase-admin/app'
@@ -55,6 +57,8 @@ export interface BillingPeriod {
 export interface QuotaReservation {
   periodKey: string
   mode: ChatMode
+  /** Hashed canonical email tracked alongside the UID for Free monthly quotas. */
+  identityKey?: string | null
 }
 
 export type ReserveResult =
@@ -63,9 +67,15 @@ export type ReserveResult =
 
 export interface BillingStore {
   getBilling(userId: string): Promise<BillingRecord | null>
-  getUsage(userId: string, periodKey: string): Promise<UsageCounts>
+  getUsage(userId: string, periodKey: string, identityKey?: string | null): Promise<UsageCounts>
   /** Reserve one unit of `mode` atomically if within the user's current period limit. */
-  reserve(userId: string, mode: ChatMode, now: number, priceLabel: string): Promise<ReserveResult>
+  reserve(
+    userId: string,
+    mode: ChatMode,
+    now: number,
+    priceLabel: string,
+    email?: string | null,
+  ): Promise<ReserveResult>
   /** Release a reservation after a failed, timed-out, or aborted chat request. */
   release(userId: string, reservation: QuotaReservation): Promise<void>
   /** Record a customer mapping after checkout creation so later webhooks can locate the user. */
@@ -130,6 +140,31 @@ const VALID_STATUSES = new Set<SubscriptionStatus>([
   'expired',
   'past_due',
 ])
+
+/**
+ * Normalize an email address so case changes, `+tag` subaddresses, and Gmail dot/googlemail
+ * variants map to the same quota identity.
+ */
+export function canonicalEmail(email: string): string {
+  const normalized = email.trim().toLowerCase()
+  const at = normalized.lastIndexOf('@')
+  if (at <= 0) return normalized
+  const local = normalized.slice(0, at)
+  const rawDomain = normalized.slice(at + 1)
+  const plus = local.indexOf('+')
+  const withoutTag = plus > 0 ? local.slice(0, plus) : local
+  if (rawDomain === 'gmail.com' || rawDomain === 'googlemail.com') {
+    const withoutDots = withoutTag.replace(/\./g, '')
+    return `${withoutDots || withoutTag}@gmail.com`
+  }
+  return `${withoutTag}@${rawDomain}`
+}
+
+/** One-way SHA-256 hash of `canonicalEmail(email)` used to persist Free monthly usage without storing PII. */
+export function usageIdentityKey(email: string | null | undefined): string | null {
+  if (!email || !email.trim()) return null
+  return createHash('sha256').update(canonicalEmail(email)).digest('hex')
+}
 
 export function isProActive(record: BillingRecord | null, now: number): boolean {
   if (!record || record.plan !== 'pro') return false
@@ -380,6 +415,10 @@ export class FirestoreBillingStore implements BillingStore {
     return this.#db.collection('users').doc(userId).collection('usage').doc(periodKey)
   }
 
+  #identityUsageDoc(identityKey: string, periodKey: string) {
+    return this.#db.collection('usage_identities').doc(identityKey).collection('periods').doc(periodKey)
+  }
+
   #customerDoc(customerId: string) {
     return this.#db.collection('dodo_customers').doc(customerId)
   }
@@ -393,29 +432,57 @@ export class FirestoreBillingStore implements BillingStore {
     return snap.exists ? (snap.data() as BillingRecord) : null
   }
 
-  async getUsage(userId: string, periodKey: string): Promise<UsageCounts> {
-    const snap = await this.#usageDoc(userId, periodKey).get()
-    if (!snap.exists) return { fastUsed: 0, deepUsed: 0 }
+  async getUsage(userId: string, periodKey: string, identityKey: string | null = null): Promise<UsageCounts> {
+    const [userSnap, identitySnap] = await Promise.all([
+      this.#usageDoc(userId, periodKey).get(),
+      identityKey ? this.#identityUsageDoc(identityKey, periodKey).get() : Promise.resolve(null),
+    ])
+    const userFast = userSnap.exists ? Number(userSnap.get('fastUsed') ?? 0) : 0
+    const userDeep = userSnap.exists ? Number(userSnap.get('deepUsed') ?? 0) : 0
+    const idFast = identitySnap?.exists ? Number(identitySnap.get('fastUsed') ?? 0) : 0
+    const idDeep = identitySnap?.exists ? Number(identitySnap.get('deepUsed') ?? 0) : 0
     return {
-      fastUsed: Number(snap.get('fastUsed') ?? 0),
-      deepUsed: Number(snap.get('deepUsed') ?? 0),
+      fastUsed: Math.max(userFast, idFast),
+      deepUsed: Math.max(userDeep, idDeep),
     }
   }
 
-  async reserve(userId: string, mode: ChatMode, now: number, priceLabel: string): Promise<ReserveResult> {
+  async reserve(
+    userId: string,
+    mode: ChatMode,
+    now: number,
+    priceLabel: string,
+    email: string | null = null,
+  ): Promise<ReserveResult> {
     const billingRef = this.#billingDoc(userId)
     return this.#db.runTransaction(async (tx) => {
       const billingSnap = await tx.get(billingRef)
       const record = billingSnap.exists ? (billingSnap.data() as BillingRecord) : null
+      const pro = isProActive(record, now)
       const period = periodFor(record, now)
+      const identityKey = pro ? null : usageIdentityKey(email)
       const usageRef = this.#usageDoc(userId, period.key)
-      const usageSnap = await tx.get(usageRef)
-      const usage: UsageCounts = usageSnap.exists
+      const identityRef = identityKey ? this.#identityUsageDoc(identityKey, period.key) : null
+      const [usageSnap, identitySnap] = await Promise.all([
+        tx.get(usageRef),
+        identityRef ? tx.get(identityRef) : Promise.resolve(null),
+      ])
+      const userUsage: UsageCounts = usageSnap.exists
         ? {
             fastUsed: Number(usageSnap.get('fastUsed') ?? 0),
             deepUsed: Number(usageSnap.get('deepUsed') ?? 0),
           }
         : { fastUsed: 0, deepUsed: 0 }
+      const identityUsage: UsageCounts = identitySnap?.exists
+        ? {
+            fastUsed: Number(identitySnap.get('fastUsed') ?? 0),
+            deepUsed: Number(identitySnap.get('deepUsed') ?? 0),
+          }
+        : { fastUsed: 0, deepUsed: 0 }
+      const usage: UsageCounts = {
+        fastUsed: Math.max(userUsage.fastUsed, identityUsage.fastUsed),
+        deepUsed: Math.max(userUsage.deepUsed, identityUsage.deepUsed),
+      }
       const status = buildBillingStatus(record, usage, now, priceLabel)
       const limit = mode === 'deep' ? status.usage.deepLimit : status.usage.fastLimit
       const used = mode === 'deep' ? usage.deepUsed : usage.fastUsed
@@ -425,9 +492,12 @@ export class FirestoreBillingStore implements BillingStore {
       const nextUsage: UsageCounts =
         mode === 'deep' ? { ...usage, deepUsed: usage.deepUsed + 1 } : { ...usage, fastUsed: usage.fastUsed + 1 }
       tx.set(usageRef, { ...nextUsage, updatedAt: now }, { merge: true })
+      if (identityRef) {
+        tx.set(identityRef, { ...nextUsage, updatedAt: now }, { merge: true })
+      }
       return {
         allowed: true,
-        reservation: { periodKey: period.key, mode },
+        reservation: { periodKey: period.key, mode, identityKey },
         status: buildBillingStatus(record, nextUsage, now, priceLabel),
       }
     })
@@ -435,16 +505,28 @@ export class FirestoreBillingStore implements BillingStore {
 
   async release(userId: string, reservation: QuotaReservation): Promise<void> {
     const usageRef = this.#usageDoc(userId, reservation.periodKey)
+    const identityRef = reservation.identityKey
+      ? this.#identityUsageDoc(reservation.identityKey, reservation.periodKey)
+      : null
     await this.#db.runTransaction(async (tx) => {
-      const snap = await tx.get(usageRef)
-      if (!snap.exists) return
-      const fastUsed = Number(snap.get('fastUsed') ?? 0)
-      const deepUsed = Number(snap.get('deepUsed') ?? 0)
-      const next: UsageCounts =
-        reservation.mode === 'deep'
+      const [snap, identitySnap] = await Promise.all([
+        tx.get(usageRef),
+        identityRef ? tx.get(identityRef) : Promise.resolve(null),
+      ])
+      const now = Date.now()
+      const decrement = (doc: typeof snap): UsageCounts => {
+        const fastUsed = Number(doc.get('fastUsed') ?? 0)
+        const deepUsed = Number(doc.get('deepUsed') ?? 0)
+        return reservation.mode === 'deep'
           ? { fastUsed, deepUsed: Math.max(0, deepUsed - 1) }
           : { fastUsed: Math.max(0, fastUsed - 1), deepUsed }
-      tx.set(usageRef, { ...next, updatedAt: Date.now() }, { merge: true })
+      }
+      if (snap.exists) {
+        tx.set(usageRef, { ...decrement(snap), updatedAt: now }, { merge: true })
+      }
+      if (identityRef && identitySnap?.exists) {
+        tx.set(identityRef, { ...decrement(identitySnap), updatedAt: now }, { merge: true })
+      }
     })
   }
 
