@@ -110,7 +110,7 @@ const config: BillingConfig = {
   webhookSecret: 'whsec_test',
   proProductId: 'pdt_pro_monthly',
   environment: 'test_mode',
-  returnUrl: 'https://homoeolm-app.web.app/billing',
+  returnUrl: 'https://homoeolm.pages.dev/billing',
   priceLabel: PRO_PRICE_LABEL,
 }
 

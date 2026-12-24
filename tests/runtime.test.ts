@@ -48,7 +48,7 @@ describe('settings', () => {
       dodoWebhookSecret: undefined,
       dodoProProductId: undefined,
       dodoEnvironment: 'test_mode',
-      billingReturnUrl: 'https://homoeolm-app.web.app/billing',
+      billingReturnUrl: 'https://homoeolm.pages.dev/billing',
       proPriceLabel: '₹999 / month',
     })
   })
@@ -90,9 +90,9 @@ describe('settings', () => {
   })
 
   it('reads the web origins as a comma-separated list', () => {
-    const settings = loadSettings({ WEB_ORIGINS: 'https://homoeolm-app.web.app, https://homoeolm.com,' }, directory)
+    const settings = loadSettings({ WEB_ORIGINS: 'https://homoeolm.pages.dev, https://homoeolm.com,' }, directory)
 
-    expect(settings.webOrigins).toEqual(['https://homoeolm-app.web.app', 'https://homoeolm.com'])
+    expect(settings.webOrigins).toEqual(['https://homoeolm.pages.dev', 'https://homoeolm.com'])
   })
 
   it.each(['0', '8193', 'many', '12.5'])('rejects MEMO_MAX_OUTPUT_TOKENS=%s', (value) => {
