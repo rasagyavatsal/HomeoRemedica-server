@@ -7,6 +7,13 @@
 * **corpus:** rename the source dataset to `dataset/corpus.json` and consolidate each release into
   one `corpus.sqlite` database with book-filtered retrieval.
 
+## [14.0.1](https://github.com/rasagyavatsal/homeoremedica-server/compare/v14.0.0...v14.0.1) (2026-12-24)
+
+
+### Reverts
+
+* restore HomeoRemedica branding, HomeoLM-1, Android support, and homeoremedica project ([e6aaba3](https://github.com/rasagyavatsal/homeoremedica-server/commit/e6aaba3b3049d8e4b141aea7298d34c032b638b9))
+
 ## [14.0.0](https://github.com/rasagyavatsal/homoeolm-server/compare/v13.2.0...v14.0.0) (2026-12-24)
 
 
