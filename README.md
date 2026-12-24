@@ -12,7 +12,7 @@ Run `npm run dev` or `npm start` to listen on `http://127.0.0.1:8000`, and check
 
 ## Deploy
 
-Deploys run via `npm run deploy` for production (`homoeolm`) and `GCP_PROJECT=homoeolm-dev npm run deploy` for dev, or through the GitHub Actions workflows in `.github/workflows/`. Store `OPENROUTER_API_KEY`, `MEMO_MEMORY_API_KEY`, `DODO_API_KEY`, and `DODO_WEBHOOK_SECRET` in Secret Manager and pass `MEMO_MEMORY_URL` as a plain environment variable alongside Firebase, billing, and CORS settings.
+Deploys run via `npm run deploy` for production (`homoeolm-app`) and `GCP_PROJECT=homoeolm-dev npm run deploy` for dev, or through the GitHub Actions workflows in `.github/workflows/`. Store `OPENROUTER_API_KEY`, `MEMO_MEMORY_API_KEY`, `DODO_API_KEY`, and `DODO_WEBHOOK_SECRET` in Secret Manager and pass `MEMO_MEMORY_URL` as a plain environment variable alongside Firebase, billing, and CORS settings.
 
 ## License
 

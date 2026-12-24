@@ -30,7 +30,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/deploy.yml
     with:
-      project: homoeolm
-      workload_identity_provider: projects/585171312532/locations/global/workloadIdentityPools/github/providers/github
-      service_account: github-deployer@homoeolm.iam.gserviceaccount.com
+      project: homoeolm-app
+      workload_identity_provider: projects/469295265384/locations/global/workloadIdentityPools/github/providers/github
+      service_account: github-deployer@homoeolm-app.iam.gserviceaccount.com
 

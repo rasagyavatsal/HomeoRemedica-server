@@ -14,7 +14,7 @@
     "test": "vitest run",
     "typecheck": "tsc",
     "check": "npm run typecheck && npm test",
-    "deploy": "gcloud run deploy homoeolm --source . --region asia-south1 --project ${GCP_PROJECT:-homoeolm} --max-instances 1",
+    "deploy": "gcloud run deploy homoeolm --source . --region asia-south1 --project ${GCP_PROJECT:-homoeolm-app} --max-instances 1",
     "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
   },
   "dependencies": {

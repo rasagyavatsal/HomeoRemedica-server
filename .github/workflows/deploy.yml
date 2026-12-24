@@ -18,13 +18,13 @@ on:
     inputs:
       project:
         type: string
-        default: homoeolm
+        default: homoeolm-app
       workload_identity_provider:
         type: string
-        default: projects/585171312532/locations/global/workloadIdentityPools/github/providers/github
+        default: projects/469295265384/locations/global/workloadIdentityPools/github/providers/github
       service_account:
         type: string
-        default: github-deployer@homoeolm.iam.gserviceaccount.com
+        default: github-deployer@homoeolm-app.iam.gserviceaccount.com
 
 permissions:
   contents: read

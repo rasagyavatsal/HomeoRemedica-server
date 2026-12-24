@@ -69,7 +69,7 @@ export function loadSettings(
   if (dodoEnvRaw !== 'test_mode' && dodoEnvRaw !== 'live_mode') {
     throw new ConfigurationError('DODO_ENV must be "test_mode" or "live_mode"')
   }
-  const billingReturnUrl = value('BILLING_RETURN_URL') ?? 'https://homoeolm.web.app/billing'
+  const billingReturnUrl = value('BILLING_RETURN_URL') ?? 'https://homoeolm-app.web.app/billing'
   let parsedReturnUrl: URL
   try {
     parsedReturnUrl = new URL(billingReturnUrl)
