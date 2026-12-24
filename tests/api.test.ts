@@ -444,7 +444,7 @@ it('returns JSON 404s for unknown API routes', async () => {
 })
 
 describe('web origins', () => {
-  const ORIGIN = 'https://homoeolm.pages.dev'
+  const ORIGIN = 'https://homoeolm-app.web.app'
   const app = (webOrigins: string[]) =>
     createApp({ getService: async () => new StubService(), getWebOrigins: () => webOrigins }, { rateLimiter: null })
 
@@ -515,7 +515,7 @@ describe('production dependencies', () => {
     dodoWebhookSecret: undefined,
     dodoProProductId: undefined,
     dodoEnvironment: 'test_mode',
-    billingReturnUrl: 'https://homoeolm.pages.dev/billing',
+    billingReturnUrl: 'https://homoeolm-app.web.app/billing',
     proPriceLabel: '₹999 / month',
   }
 
@@ -545,9 +545,9 @@ describe('production dependencies', () => {
   })
 
   it('reads the web origins from the settings', () => {
-    const dependencies = productionDependencies({ settings: () => ({ ...settings, webOrigins: ['https://homoeolm.pages.dev'] }) })
+    const dependencies = productionDependencies({ settings: () => ({ ...settings, webOrigins: ['https://homoeolm-app.web.app'] }) })
 
-    expect(dependencies.getWebOrigins?.()).toEqual(['https://homoeolm.pages.dev'])
+    expect(dependencies.getWebOrigins?.()).toEqual(['https://homoeolm-app.web.app'])
   })
 
   it('exposes POST /api/warmup and fails softly when unconfigured or failing', async () => {
