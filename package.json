@@ -1,7 +1,7 @@
 {
   "name": "homoeolm-server",
   "private": true,
-  "version": "13.2.0",
+  "version": "14.0.0",
   "description": "HomoeoLM API",
   "license": "MIT",
   "type": "module",

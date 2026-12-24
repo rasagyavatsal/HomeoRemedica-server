@@ -7,6 +7,17 @@
 * **corpus:** rename the source dataset to `dataset/corpus.json` and consolidate each release into
   one `corpus.sqlite` database with book-filtered retrieval.
 
+## [14.0.0](https://github.com/rasagyavatsal/homoeolm-server/compare/v13.2.0...v14.0.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* rebrand to HomoeoLM and drop Android compatibility
+
+### Features
+
+* rebrand to HomoeoLM and drop Android compatibility ([c4e61c2](https://github.com/rasagyavatsal/homoeolm-server/commit/c4e61c2134d11c641ddc78f8af30e76ecd6a8a3a))
+
 ## [13.2.0](https://github.com/rasagyavatsal/homeoremedica-server/compare/v13.1.0...v13.2.0) (2026-12-22)
 
 
